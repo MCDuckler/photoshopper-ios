@@ -23,7 +23,7 @@ permissions:
 
 jobs:
   tests:
-    runs-on: macos-latest
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-15-intel' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -39,7 +39,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO 2>&1 | tee test.log | grep -E "error:|Test Case|\*\* TEST|Executed" | head -80
 
   ipa:
-    runs-on: macos-latest
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-15-intel' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
