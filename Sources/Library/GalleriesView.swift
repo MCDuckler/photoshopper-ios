@@ -28,6 +28,23 @@ struct PublishJob: Decodable, Hashable {
 private struct Items<T: Decodable>: Decodable { let items: [T] }
 
 extension API {
+    /// Photos changed since each gallery's last sync (server caches 60 s).
+    func galleryChanges() async throws -> [Int: Int] {
+        struct G: Decodable { let id: Int; let changed: Int? }
+        let (d, _) = try await send(request("/api/activity/galleries", timeout: 60))
+        return Dictionary(try JSONDecoder().decode([G].self, from: d).compactMap { g in g.changed.map { (g.id, $0) } },
+                          uniquingKeysWith: { a, _ in a })
+    }
+
+    /// Galleries whose latest sync (last 24 h) failed, with the error.
+    func failedSyncs() async throws -> [Int: String] {
+        struct F: Decodable { let target_id: Int; let error: String? }
+        struct A: Decodable { let publish_failed: [F]? }
+        let (d, _) = try await send(request("/api/activity"))
+        let a = try JSONDecoder().decode(A.self, from: d)
+        return Dictionary((a.publish_failed ?? []).map { ($0.target_id, $0.error ?? "") }, uniquingKeysWith: { a, _ in a })
+    }
+
     func galleries() async throws -> [GalleryTarget] {
         let (d, _) = try await send(request("/api/publish/targets"))
         return try JSONDecoder().decode(Items<GalleryTarget>.self, from: d).items
@@ -92,6 +109,8 @@ struct GalleriesView: View {
     var publishAlbum: Album? = nil
     @State private var targets: [GalleryTarget] = []
     @State private var jobs: [Int: PublishJob] = [:]
+    @State private var changed: [Int: Int] = [:]
+    @State private var failed: [Int: String] = [:]
     @State private var configured = true
     @State private var loading = false
     @State private var error: String?
@@ -160,6 +179,20 @@ struct GalleriesView: View {
                 if job?.running == true { ProgressView().controlSize(.small) }
             }
             Text(status(t, job)).font(.footnote).foregroundStyle(.secondary)
+            if job?.running != true, let n = changed[t.id], n > 0 {
+                Button { Task { await run("Sync started") { try await $0.syncGallery(t.id) } } } label: {
+                    Label("\(n) changed since the last sync · Sync now", systemImage: "arrow.triangle.2.circlepath")
+                        .font(.footnote.weight(.medium))
+                }
+                .buttonStyle(.borderless)
+            }
+            if job?.running != true, let f = failed[t.id] {
+                Button { Task { await run("Sync started") { try await $0.syncGallery(t.id) } } } label: {
+                    Label("Last sync failed\(f.isEmpty ? "" : ": " + f) · Retry", systemImage: "exclamationmark.triangle")
+                        .font(.footnote.weight(.medium)).foregroundStyle(Theme.red)
+                }
+                .buttonStyle(.borderless)
+            }
             if let u = t.url, let url = URL(string: u) {
                 HStack(spacing: 18) {
                     ShareLink(item: url) { Label("Share", systemImage: "square.and.arrow.up") }
@@ -216,6 +249,8 @@ struct GalleriesView: View {
             jobs = m
         }
         await albums.load(api)
+        if let g = try? await api.galleryChanges() { changed = g }
+        if let f = try? await api.failedSyncs() { failed = f }
     }
 
     private func run(_ done: String, _ work: (API) async throws -> Void) async {
