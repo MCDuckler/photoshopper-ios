@@ -27,8 +27,8 @@ final class FilmCatalog: ObservableObject {
     func load(_ api: API?) async {
         guard !loaded, let api else { return }
         struct C: Decodable { let stocks: [FilmStock]; let papers: [FilmPaper] }
-        guard let (d, _) = try? await api.send(api.request("/api/film/catalog", timeout: 30)),
-              let c = try? JSONDecoder().decode(C.self, from: d), !c.stocks.isEmpty else { return }
+        guard let r = try? await api.send(api.request("/api/film/catalog", timeout: 30)),
+              let c = try? JSONDecoder().decode(C.self, from: r.0), !c.stocks.isEmpty else { return }
         stocks = c.stocks
         papers = c.papers
         loaded = true
@@ -224,7 +224,7 @@ struct FiltrationPad: View {
                 Text("FILTRATION").font(.custom("Helvetica Neue", size: 10).weight(.bold)).tracking(1.1)
                 Spacer()
                 Text(String(format: "Y %+.0f · M %+.0f", y, mag)).font(.custom("Helvetica Neue", size: 11)).monospacedDigit()
-                    .foregroundStyle(y == 0 && mag == 0 ? .secondary : Theme.red)
+                    .foregroundStyle(y == 0 && mag == 0 ? Color.secondary : Theme.red)
             }
             GeometryReader { g in
                 let w = g.size.width, h = g.size.height
