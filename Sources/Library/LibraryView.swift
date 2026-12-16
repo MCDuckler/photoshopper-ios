@@ -209,15 +209,7 @@ struct LibraryView: View {
 
     /// Active search facets as removable chips.
     @ViewBuilder private var searchChips: some View {
-        let s = lib.search
-        let chips: [(String, () -> Void)] = [
-            s.camera.map { c in (c, { lib.search.camera = nil }) },
-            s.lens.map { l in (l, { lib.search.lens = nil }) },
-            s.film.map { f in (films.label(f), { lib.search.film = nil }) },
-            s.keyword.map { k in ("#" + k, { lib.search.keyword = nil }) },
-            s.editedOnly ? ("Edited", { lib.search.editedOnly = false }) : nil,
-            (s.from != nil || s.to != nil) ? (dateText(s), { lib.search.from = nil; lib.search.to = nil }) : nil,
-        ].compactMap { $0 }
+        let chips = searchChipList
         if !chips.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
@@ -235,6 +227,18 @@ struct LibraryView: View {
             }
             .background(.bar)
         }
+    }
+
+    private var searchChipList: [(String, () -> Void)] {
+        let s = lib.search
+        var out: [(String, () -> Void)] = []
+        if let c = s.camera { out.append((c, { lib.search.camera = nil })) }
+        if let l = s.lens { out.append((l, { lib.search.lens = nil })) }
+        if let f = s.film { out.append((films.label(f), { lib.search.film = nil })) }
+        if let k = s.keyword { out.append(("#" + k, { lib.search.keyword = nil })) }
+        if s.editedOnly { out.append(("Edited", { lib.search.editedOnly = false })) }
+        if s.from != nil || s.to != nil { out.append((dateText(s), { lib.search.from = nil; lib.search.to = nil })) }
+        return out
     }
 
     private func dateText(_ s: LibrarySearch) -> String {
