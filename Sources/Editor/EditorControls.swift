@@ -101,6 +101,9 @@ struct SliderPanel: View {
                 }
                 .padding(.horizontal, 20)
                 Ruler(spec: spec, value: v, onChange: { m.set(key, $0) }, onEnd: { m.endGesture() })
+                if m.recipe.hasFilm && Recipe.filmReplaced.contains(key) {
+                    Theme.meta("Off while a film is on: the film brings its own.").padding(.horizontal, 20)
+                }
             }
             .padding(.vertical, 8)
         }
@@ -477,10 +480,11 @@ struct CropPanel: View {
                     HStack(spacing: 8) { aspectChips }.padding(.horizontal, 16)
                 }
             }
+            SliderPanel(m: m, key: "straighten")
             HStack(spacing: 28) {
                 Button { m.rotate() } label: { Label("Rotate", systemImage: "rotate.right") }
                 Button { m.resetCrop(); Haptics.tick() } label: { Label("Reset", systemImage: "arrow.counterclockwise") }
-                    .disabled(!m.recipe.cropActive && m.recipe.rotation == 0)
+                    .disabled(!m.recipe.cropActive && m.recipe.rotation == 0 && m.recipe.isDefault("straighten"))
             }
             .font(.custom("Helvetica Neue", size: 13).weight(.medium))
             .foregroundStyle(.white)
@@ -569,7 +573,23 @@ struct LooksPanel: View {
     }
 
     @ViewBuilder private var lutSection: some View {
-        if m.recipe.lutName != nil {
+        if m.recipe.hasFilm {
+            HStack(spacing: 10) {
+                Image(systemName: "film").foregroundStyle(Theme.red)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(FilmNames.stock(m.recipe.filmStock).uppercased())
+                        .font(.custom("Helvetica Neue", size: 11).weight(.bold)).tracking(1.2)
+                    Text(m.recipe.lutPaused ? "Film simulation · the LUT is paused" : "Film simulation")
+                        .font(.custom("Helvetica Neue", size: 11)).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Remove film") { m.removeFilm() }
+                    .font(.custom("Helvetica Neue", size: 12).weight(.medium))
+                    .foregroundStyle(Theme.red)
+            }
+            .padding(.horizontal, 20).padding(.vertical, 4)
+        }
+        if m.recipe.lutName != nil && !m.recipe.hasFilm {
             MiniRuler(label: "Amount", spec: SliderSpec(key: "_lut", label: "Amount", icon: "", min: 0, max: 1, dp: 2), value: m.recipe.lutAmount,
                       onChange: { v in m.recipe.lutAmount = v; m.commit(history: false) }, onEnd: { m.endGesture() })
         }
@@ -602,17 +622,14 @@ struct LooksPanel: View {
     }
 
     @ViewBuilder private var lutCells: some View {
-        Thumb(title: "None", request: nil, selected: m.recipe.lutName == nil) {
-            m.recipe.lutName = nil; m.commit(); Haptics.tick()
+        Thumb(title: "None", request: nil, selected: m.recipe.lutName == nil && !m.recipe.hasFilm) {
+            m.pickLut(nil)
         }
         ForEach(shown) { l in
-            Thumb(title: l.label, request: m.api.lutSwatch(m.item.id, lut: l.name), selected: m.recipe.lutName == l.name,
+            Thumb(title: l.label, request: m.api.lutSwatch(m.item.id, lut: l.name), selected: m.recipe.lutName == l.name && !m.recipe.hasFilm,
                   star: m.favorites.contains(l.name)) {
-                if m.recipe.lutName == l.name { return }
-                m.recipe.lutName = l.name
-                if m.recipe.lutAmount <= 0 { m.recipe.lutAmount = 1 }
-                m.commit()
-                Haptics.tick()
+                if m.recipe.lutName == l.name && !m.recipe.hasFilm { return }
+                m.pickLut(l.name)
             }
             .id(l.name)
             .contextMenu {

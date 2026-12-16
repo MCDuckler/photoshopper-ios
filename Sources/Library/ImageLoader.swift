@@ -32,6 +32,13 @@ final class ImageLoader {
         return ready
     }
 
+    /// Raw bytes through the same disk cache (16-bit PNGs that must not be decoded to 8 bits).
+    func data(_ r: URLRequest) async -> Data? {
+        guard let (d, resp) = try? await session.data(for: r),
+              (resp as? HTTPURLResponse)?.statusCode ?? 0 < 300 else { return nil }
+        return d
+    }
+
     func prefetch(_ r: URLRequest) { Task.detached(priority: .utility) { _ = await self.image(r) } }
 }
 

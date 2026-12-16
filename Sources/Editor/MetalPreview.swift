@@ -1,6 +1,7 @@
 import SwiftUI
 import MetalKit
 import UIKit
+import ImageIO
 
 /// Flat parameter block for Preview.metal — indices must match the #defines there.
 enum PreviewParams {
@@ -11,14 +12,19 @@ enum PreviewParams {
     static let srcAspect = 19, lutAmount = 20, lutN = 21
     static let useCurve = 22, useLut = 23, useHsl = 24, useMixer = 25, rotation = 26, original = 27
     static let splitSh = 28, splitHi = 31, crop = 34, hsl = 38, mixer = 62
+    static let straighten = 70
     static let count = 72
 
     /// Recipe → shader inputs. `fullFrame` drops the crop (the crop tool shows the whole photo).
+    /// With a film the texture is the film's print, which already holds exposure, white
+    /// balance and the film itself; the LUT is paused. Everything else runs on top, as the
+    /// server does (`film.print_recipe`).
     static func make(_ r: Recipe, aspect: Float, lutSize: Int, showOriginal: Bool, fullFrame: Bool) -> (params: [Float], curve: [Float]) {
         var p = [Float](repeating: 0, count: count)
         func f(_ k: String) -> Float { Float(r.num(k)) }
-        p[exposure] = f("exposure"); p[brightness] = f("brightness"); p[contrast] = f("contrast")
-        p[temp] = (f("wb_temp") - 5500) / 5500; p[tint] = f("wb_tint")
+        let film = r.hasFilm
+        p[exposure] = film ? 0 : f("exposure"); p[brightness] = f("brightness"); p[contrast] = f("contrast")
+        p[temp] = film ? 0 : (f("wb_temp") - 5500) / 5500; p[tint] = film ? 0 : f("wb_tint")
         p[highlights] = f("highlights"); p[shadows] = f("shadows"); p[whites] = f("whites"); p[blacks] = f("blacks")
         p[saturation] = f("saturation"); p[vibrance] = f("vibrance"); p[dehaze] = f("dehaze")
         p[matte] = f("matte"); p[bw] = f("bw_amount")
@@ -27,8 +33,9 @@ enum PreviewParams {
         p[srcAspect] = aspect
         p[lutAmount] = Float(r.lutAmount)
         p[lutN] = Float(lutSize)
-        p[useLut] = r.lutName != nil && lutSize > 1 && r.lutAmount > 0.001 ? 1 : 0
+        p[useLut] = !film && r.lutName != nil && lutSize > 1 && r.lutAmount > 0.001 ? 1 : 0
         p[rotation] = Float(r.rotation)
+        p[straighten] = showOriginal ? 0 : f("straighten")
         p[original] = showOriginal ? 1 : 0
 
         let sh = Hex.rgb(r.string("split_shadow_hex")), shs = r.num("split_shadow_sat")
@@ -105,6 +112,27 @@ final class PreviewRenderer: NSObject, MTKViewDelegate {
     /// The RAW preview as raw sRGB-encoded bytes (the shader does its own colour math).
     func setImage(_ ui: UIImage) -> Bool {
         guard let rgba = RGBA(ui) else { return false }
+        return upload8(rgba)
+    }
+
+    /// A decoded render input: 16-bit images (`/base16`, film prints) keep their precision
+    /// in an rgba16Unorm texture, 8-bit ones go in as before.
+    func setImage(_ cg: CGImage) -> Bool {
+        if cg.bitsPerComponent > 8, let rgba = RGBA16(cg) {
+            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Unorm, width: rgba.w, height: rgba.h, mipmapped: false)
+            d.usage = .shaderRead
+            guard let t = device.makeTexture(descriptor: d) else { return false }
+            rgba.words.withUnsafeBytes { buf in
+                t.replace(region: MTLRegionMake2D(0, 0, rgba.w, rgba.h), mipmapLevel: 0, withBytes: buf.baseAddress!, bytesPerRow: rgba.w * 8)
+            }
+            image = t
+            return true
+        }
+        guard let rgba = RGBA(cg) else { return false }
+        return upload8(rgba)
+    }
+
+    private func upload8(_ rgba: RGBA) -> Bool {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: rgba.w, height: rgba.h, mipmapped: false)
         d.usage = .shaderRead
         guard let t = device.makeTexture(descriptor: d) else { return false }
@@ -186,6 +214,57 @@ struct RGBA {
         self.w = w
         self.h = h
         self.bytes = bytes
+    }
+}
+
+extension RGBA {
+    /// A CGImage without orientation (PNG / JPEG render inputs), 8 bits per channel.
+    init?(_ cg: CGImage) {
+        let w = cg.width, h = cg.height
+        guard w > 0, h > 0, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        var bytes = [UInt8](repeating: 0, count: w * h * 4)
+        let ok: Bool = bytes.withUnsafeMutableBytes { buf in
+            guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            ctx.interpolationQuality = .none
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard ok else { return nil }
+        self.w = w
+        self.h = h
+        self.bytes = bytes
+    }
+}
+
+/// Decoded 16-bit RGBA in sRGB (little-endian words, what rgba16Unorm wants).
+struct RGBA16 {
+    let w: Int
+    let h: Int
+    let words: [UInt16]
+
+    init?(_ cg: CGImage) {
+        let w = cg.width, h = cg.height
+        guard w > 0, h > 0, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        var words = [UInt16](repeating: 0, count: w * h * 4)
+        let info = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder16Little.rawValue
+        let ok: Bool = words.withUnsafeMutableBytes { buf in
+            guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 16, bytesPerRow: w * 8,
+                                      space: space, bitmapInfo: info) else { return false }
+            ctx.interpolationQuality = .none
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard ok else { return nil }
+        self.w = w
+        self.h = h
+        self.words = words
+    }
+
+    /// PNG / JPEG bytes → CGImage at full precision (no display preparation, which would drop to 8 bits).
+    static func decode(_ data: Data) -> CGImage? {
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceShouldCache: false] as CFDictionary)
     }
 }
 

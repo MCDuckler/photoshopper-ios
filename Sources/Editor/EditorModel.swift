@@ -65,9 +65,14 @@ final class EditorModel: ObservableObject {
     @Published private(set) var server: UIImage?          // authoritative render
     @Published private(set) var serverKey = ""            // display key it matches
     @Published private(set) var hq: UIImage?
-    @Published private(set) var base: UIImage?            // unedited RAW preview
+    @Published private(set) var base: UIImage?            // unedited RAW preview (display copy)
     @Published private(set) var rendering = false
-    @Published private(set) var liveReady = false
+    /// What the GPU texture holds: "" = the plain render input, a recipe's `printKey` =
+    /// that film's print, nil = nothing yet.
+    @Published private(set) var liveKey: String?
+    @Published private(set) var printing = false
+    private var plainInput: CGImage?
+    private var printTask: Task<Void, Never>?
     let renderer: PreviewRenderer? = PreviewRenderer.make()
 
     // tools
@@ -128,7 +133,9 @@ final class EditorModel: ObservableObject {
         serverKey = ""
         hq = nil
         base = nil
-        liveReady = false
+        liveKey = nil
+        plainInput = nil
+        printTask?.cancel()
         let id = item.id
         Task { await api.prepare(id) }
 
@@ -141,7 +148,9 @@ final class EditorModel: ObservableObject {
         }
         guard item.id == id else { return }
         base = await baseImg
-        if let base, let r = renderer, r.setImage(base) { liveReady = true }
+        await loadPlainInput(id)
+        guard item.id == id else { return }
+        if recipe.hasFilm { refreshPrint(delay: 0) } else { showPlainInput() }
         await syncLut()
         loaded = true
         pushHistory()
@@ -185,7 +194,7 @@ final class EditorModel: ObservableObject {
         return r
     }
 
-    var displayKey: String { String(decoding: displayRecipe.json.data, as: UTF8.self) }
+    var displayKey: String { displayRecipe.json.canonical }
 
     var sourceAspect: CGFloat {
         if let b = base, b.size.height > 0 { return b.size.width / b.size.height }
@@ -193,6 +202,9 @@ final class EditorModel: ObservableObject {
     }
 
     var frameAspect: CGFloat { displayRecipe.outputAspect(source: sourceAspect) }
+
+    /// The texture matches the recipe (the right film print, or the plain input).
+    var liveReady: Bool { liveKey != nil && liveKey == recipe.printKey }
 
     /// True while the GPU preview is ahead of the server render.
     var showLive: Bool { liveReady && serverKey != displayKey }
@@ -208,6 +220,9 @@ final class EditorModel: ObservableObject {
         hq = nil
         save = .dirty
         if recipe.lutName != renderer?.lutName { lutTask?.cancel(); lutTask = Task { await syncLut() } }
+        if recipe.printKey != liveKey {
+            if recipe.hasFilm { refreshPrint(delay: 0.15) } else { showPlainInput() }
+        }
         refreshServer(delay: 0.18)
         scheduleSave()
         if history { pushHistory() }
@@ -227,6 +242,81 @@ final class EditorModel: ObservableObject {
             refreshServer(delay: 0)
         }
         if let first = category.tools.first(where: { if case .slider = $0 { return true }; return false }) { tool = first }
+    }
+
+    // MARK: live preview input
+
+    /// The unsharpened render input: 16 bits when the server has `/base16`, else the JPEG.
+    private func loadPlainInput(_ id: String) async {
+        var cg: CGImage?
+        if let d = await ImageLoader.shared.data(api.base16(id)) { cg = RGBA16.decode(d) }
+        if cg == nil, let d = await ImageLoader.shared.data(api.base8(id)) { cg = RGBA16.decode(d) }
+        guard item.id == id else { return }
+        plainInput = cg
+    }
+
+    private func showPlainInput() {
+        printTask?.cancel()
+        printing = false
+        if let cg = plainInput, let r = renderer, r.setImage(cg) { liveKey = "" }
+        else if let b = base, let r = renderer, r.setImage(b) { liveKey = "" }
+        else { liveKey = nil }
+    }
+
+    /// A new film print when the film, exposure or white balance changed. Until it
+    /// arrives the GPU preview hides and the server render stands in.
+    func refreshPrint(delay: Double) {
+        printTask?.cancel()
+        guard recipe.hasFilm, renderer != nil else { return }
+        let key = recipe.printKey
+        if key == liveKey { return }
+        let body = recipe.json, id = item.id
+        printTask = Task {
+            if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1e9)) }
+            if Task.isCancelled { return }
+            printing = true
+            defer { if !Task.isCancelled { printing = false } }
+            guard let d = try? await api.filmPrint(id, recipe: body), !Task.isCancelled,
+                  id == item.id, key == recipe.printKey, let cg = RGBA16.decode(d),
+                  let r = renderer, r.setImage(cg) else { return }
+            liveKey = key
+        }
+    }
+
+    // MARK: film
+
+    /// Put a film on (or change the stock, keeping the film's other settings).
+    func setFilmStock(_ stock: String) {
+        if var f = recipe.film {
+            guard f["stock"]?.string != stock else { return }
+            f["stock"] = .string(stock)
+            recipe.film = f
+        } else {
+            recipe.film = FilmSpec.fresh(stock: stock)
+        }
+        commit()
+        Haptics.tick()
+    }
+
+    /// Take the film off; a paused LUT plays again.
+    func removeFilm() {
+        guard recipe.hasFilm else { return }
+        let lut = recipe.lutPaused
+        recipe.film = nil
+        commit()
+        toast = lut ? "Film removed · LUT back on" : "Film removed"
+        Haptics.tick()
+    }
+
+    /// Picking a LUT on a film photo replaces the film (as on the desktop).
+    func pickLut(_ name: String?) {
+        let hadFilm = recipe.hasFilm && name != nil
+        if hadFilm { recipe.film = nil }
+        recipe.lutName = name
+        if name != nil, recipe.lutAmount <= 0 { recipe.lutAmount = 1 }
+        commit()
+        if hadFilm { toast = "Film replaced by the LUT · undo to get it back" }
+        Haptics.tick()
     }
 
     // MARK: server preview
@@ -334,6 +424,7 @@ final class EditorModel: ObservableObject {
         catch { Outbox.shared.editDelete(id) }
         save = .saved
         pushHistory()
+        if liveKey != "" { showPlainInput() }
         if renderer?.lutName != nil { await syncLut() }
         refreshServer(delay: 0)
         toast = "Back to the original"

@@ -110,7 +110,7 @@ struct EditorView: View {
             VStack(spacing: 1) {
                 Text((m.item.filename ?? "").uppercased()).font(.custom("Helvetica Neue", size: 11).weight(.bold)).tracking(1.2).lineLimit(1)
                 HStack(spacing: 4) {
-                    if m.rendering { ProgressView().controlSize(.mini).tint(.white) }
+                    if m.rendering || m.printing { ProgressView().controlSize(.mini).tint(.white) }
                     Text(saveText).font(.custom("Helvetica Neue", size: 10)).foregroundStyle(.secondary).lineLimit(1)
                 }
             }

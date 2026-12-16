@@ -42,7 +42,8 @@ using namespace metal;
 #define P_CROP 34       // x y w h in rotated space
 #define P_HSL 38        // 24 floats
 #define P_MIXER 62      // 8 floats
-#define P_COUNT 70
+#define P_STRAIGHTEN 70 // degrees clockwise, after the 90° steps
+#define P_COUNT 72
 
 constant float3 LUMA = float3(0.2126, 0.7152, 0.0722);
 constant float HUE_CENTERS[8] = { 0.0, 30.0, 60.0, 120.0, 180.0, 210.0, 270.0, 300.0 };
@@ -137,9 +138,20 @@ fragment float4 p3k_fragment(VOut in [[stage_in]],
                              constant float *curve [[buffer(1)]]) {
     constexpr sampler smp(address::clamp_to_edge, filter::linear);
 
-    // Geometry: output point (rotated + cropped frame) → source texture point.
+    // Geometry: output point (rotated + straightened + cropped frame) → source texture point.
     float2 r = float2(P[P_CROP], P[P_CROP + 1]) + in.uv * float2(P[P_CROP + 2], P[P_CROP + 3]);
     int rot = int(P[P_ROTATION] + 0.5);
+    // Straighten (pipeline.apply_straighten): turn about the centre, zoomed in by
+    // straighten_zoom so no empty corners show. Works in the rotated frame's pixels.
+    float deg = P[P_STRAIGHTEN];
+    if (fabs(deg) >= 1e-3) {
+        float A = (rot == 90 || rot == 270) ? 1.0 / max(P[P_SRC_ASPECT], 1e-3) : P[P_SRC_ASPECT];
+        float t = deg * M_PI_F / 180.0;
+        float k = cos(fabs(t)) + max(A, 1.0 / A) * sin(fabs(t));
+        float c = cos(t) / k, s = sin(t) / k;
+        float dx = (r.x - 0.5) * A, dy = r.y - 0.5;   // in units of the frame's height
+        r = float2(0.5 + (c * dx + s * dy) / A, 0.5 + (-s * dx + c * dy));
+    }
     float2 q = r;
     if (rot == 90) q = float2(r.y, 1.0 - r.x);
     else if (rot == 180) q = float2(1.0 - r.x, 1.0 - r.y);

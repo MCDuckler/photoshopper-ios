@@ -13,7 +13,7 @@ struct Recipe: Equatable {
         "highlights": 0, "shadows": 0, "whites": 0, "blacks": 0,
         "saturation": 0, "vibrance": 0, "sharpening": 0,
         "grain_amount": 0, "grain_size": 1, "grain_roughness": 0,
-        "rotation": 0,
+        "rotation": 0, "straighten": 0,
         "tone_curve": [0, 0.25, 0.5, 0.75, 1],
         "hsl": .array(Array(repeating: .number(0), count: 24)),
         "crop": ["x": 0, "y": 0, "w": 1, "h": 1],
@@ -31,6 +31,7 @@ struct Recipe: Equatable {
         "film_border": .null,
         "date_stamp": false, "date_stamp_text": .null,
         "lut": .null,
+        "film": .null,
     ]
 
     /// Integer fields on the server model.
@@ -112,6 +113,41 @@ struct Recipe: Equatable {
         set { if let n = lutName { raw["lut"] = .object(["name": .string(n), "amount": .number(newValue)]) } }
     }
 
+    // MARK: film
+
+    /// The physical film simulation (server FilmSpec). With film on, exposure and white
+    /// balance act on the negative, every other slider on the print; the LUT stays in the
+    /// recipe but is paused, and halation, bloom and grain come from the film instead.
+    var film: [String: JSONValue]? {
+        get { raw["film"]?.object }
+        set { raw["film"] = newValue.map { .object($0) } ?? .null }
+    }
+
+    var hasFilm: Bool { film != nil }
+    var filmStock: String? { film?["stock"]?.string }
+    /// A LUT the film is holding back (removing the film brings it back).
+    var lutPaused: Bool { hasFilm && lutName != nil }
+
+    func filmNum(_ k: String) -> Double { film?[k]?.double ?? FilmSpec.defaults[k] ?? 0 }
+
+    mutating func setFilm(_ k: String, _ v: JSONValue) {
+        guard var f = film else { return }
+        f[k] = v
+        film = f
+    }
+
+    /// Everything the film stage reads: when this changes, the print has to be made again.
+    var printKey: String {
+        guard let f = film else { return "" }
+        let o: [String: JSONValue] = ["film": .object(f), "exposure": .number(num("exposure")),
+                                      "wb_temp": .number(num("wb_temp")), "wb_tint": .number(num("wb_tint"))]
+        return JSONValue.object(o).canonical
+    }
+
+    /// Sliders that do nothing while a film is on (it brings its own).
+    static let filmReplaced: Set<String> = ["halation_amount", "halation_radius", "bloom_amount", "bloom_threshold", "bloom_radius",
+                                            "grain_amount", "grain_size", "grain_roughness"]
+
     func string(_ k: String) -> String? { raw[k]?.string }
     mutating func setString(_ k: String, _ v: String?) { raw[k] = v.map { .string($0) } ?? .null }
     func bool(_ k: String) -> Bool { raw[k]?.bool ?? false }
@@ -125,7 +161,7 @@ struct Recipe: Equatable {
     }
 
     /// Everything that changes the picture, for "is anything set" and badges.
-    var isIdentity: Bool { Recipe.copiable.allSatisfy { isDefault($0.key) } && lutName == nil }
+    var isIdentity: Bool { Recipe.copiable.allSatisfy { isDefault($0.key) } && lutName == nil && !hasFilm }
 
     /// Fields for copy / paste, in the web app's order.
     static let copiable: [(key: String, label: String)] = [
@@ -141,7 +177,7 @@ struct Recipe: Equatable {
         ("halation_amount", "Halation"), ("halation_radius", "Halation size"), ("bloom_amount", "Bloom"),
         ("bloom_threshold", "Bloom threshold"), ("bloom_radius", "Bloom size"),
         ("light_leak", "Light leak"), ("light_leak_amount", "Leak amount"), ("film_border", "Film border"), ("date_stamp", "Date stamp"),
-        ("rotation", "Rotation"), ("crop", "Crop"), ("lut", "Look (LUT)"),
+        ("rotation", "Rotation"), ("straighten", "Straighten"), ("crop", "Crop"), ("lut", "Look (LUT)"), ("film", "Film"),
     ]
 
     /// Fields that are set on this recipe (what "Copy" offers ticked).
@@ -149,6 +185,7 @@ struct Recipe: Equatable {
         Recipe.copiable.map { $0.key }.filter { k in
             switch k {
             case "lut": return lutName != nil
+            case "film": return hasFilm
             case "split_shadow_hex": return num("split_shadow_sat") > 0
             case "split_highlight_hex": return num("split_highlight_sat") > 0
             case "light_leak_amount": return string("light_leak") != nil
@@ -243,7 +280,21 @@ struct SliderSpec {
         SliderSpec(key: "grain_size", label: "Grain size", icon: "circle.grid.2x2", min: 0.5, max: 4, dp: 1, unit: " px"),
         SliderSpec(key: "grain_roughness", label: "Grain color", icon: "circle.grid.3x3.fill", min: 0, max: 1, dp: 2),
         SliderSpec(key: "light_leak_amount", label: "Leak amount", icon: "flame", min: 0, max: 1, dp: 2),
+        SliderSpec(key: "straighten", label: "Straighten", icon: "level", min: -45, max: 45, dp: 1, unit: "°", taper: 1.6),
     ]
+}
+
+/// The server's FilmSpec defaults and ranges (models.py), for the film's controls.
+enum FilmSpec {
+    static let defaults: [String: Double] = [
+        "negative_ev": 0, "print_ev": 0, "y_filter": 0, "m_filter": 0, "contrast": 1, "couplers": 1,
+        "halation": 1, "grain": 1, "grain_size": 1, "format_mm": 36, "diffusion_amount": 0.5, "diffusion_size": 1,
+    ]
+
+    /// A new film block for `stock` (the stock's own paper, metered).
+    static func fresh(stock: String) -> [String: JSONValue] {
+        ["stock": .string(stock), "paper": .null, "auto_exposure": .bool(true)]
+    }
 }
 
 /// The eight hue bands the server's colour mix and B&W mixer use.
@@ -269,5 +320,25 @@ enum Hex {
     static func string(_ r: Double, _ g: Double, _ b: Double) -> String {
         func c(_ x: Double) -> Int { Int((Swift.max(0, Swift.min(1, x)) * 255).rounded()) }
         return String(format: "#%02x%02x%02x", c(r), c(g), c(b))
+    }
+}
+
+/// Display names of the film stocks and papers (lumen-apps render/src/film STOCK_NAMES /
+/// PAPER_NAMES). Unknown ids show as they are. Replaced by the server catalogue (`/film/catalog`)
+/// once that exists.
+enum FilmNames {
+    static let stocks: [String: String] = [
+        "kodak_portra_160": "Portra 160", "kodak_portra_400": "Portra 400", "kodak_portra_800": "Portra 800",
+        "kodak_portra_800_push1": "Portra 800 +1", "kodak_portra_800_push2": "Portra 800 +2",
+        "kodak_ektar_100": "Ektar 100", "kodak_gold_200": "Gold 200", "kodak_ultramax_400": "UltraMax 400",
+        "kodak_verita_200d": "Verita 200D", "fujifilm_c200": "Fuji C200", "fujifilm_pro_400h": "Fuji Pro 400H",
+        "fujifilm_xtra_400": "Fuji Xtra 400", "ilford_hp5_plus": "HP5 Plus 400", "kodak_tri_x_400": "Tri-X 400",
+        "kodak_vision3_50d": "Vision3 50D", "kodak_vision3_250d": "Vision3 250D",
+        "kodak_vision3_200t": "Vision3 200T", "kodak_vision3_500t": "Vision3 500T",
+    ]
+
+    static func stock(_ id: String?) -> String {
+        guard let id else { return "Film" }
+        return stocks[id] ?? id
     }
 }

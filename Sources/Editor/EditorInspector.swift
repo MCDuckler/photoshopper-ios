@@ -48,8 +48,8 @@ extension EditorModel {
 
     func categoryActive(_ c: EditCategory) -> Bool {
         switch c {
-        case .looks: return recipe.lutName != nil || recipe.string("light_leak") != nil || recipe.string("film_border") != nil || recipe.bool("date_stamp")
-        case .crop: return recipe.cropActive || recipe.rotation != 0
+        case .looks: return recipe.lutName != nil || recipe.hasFilm || recipe.string("light_leak") != nil || recipe.string("film_border") != nil || recipe.bool("date_stamp")
+        case .crop: return recipe.cropActive || recipe.rotation != 0 || !recipe.isDefault("straighten")
         default: return c.tools.contains { isActive($0) }
         }
     }

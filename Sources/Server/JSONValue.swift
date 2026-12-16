@@ -65,4 +65,11 @@ extension JSONValue {
     /// Compact JSON text (for clipboard storage and query parameters).
     var data: Data { (try? JSONEncoder().encode(self)) ?? Data("null".utf8) }
     static func decode(_ d: Data) -> JSONValue? { try? JSONDecoder().decode(JSONValue.self, from: d) }
+
+    /// JSON with sorted keys: the same value always gives the same text (for comparison keys).
+    var canonical: String {
+        let e = JSONEncoder()
+        e.outputFormatting = .sortedKeys
+        return String(decoding: (try? e.encode(self)) ?? Data("null".utf8), as: UTF8.self)
+    }
 }

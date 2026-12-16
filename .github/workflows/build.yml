@@ -10,6 +10,11 @@ name: iPhone app
 
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish a Release + SideStore update (off = compile check only)"
+        type: boolean
+        default: true
   push:
     tags: ["v*"]
 
@@ -79,6 +84,7 @@ jobs:
           retention-days: 30
 
       - name: Release
+        if: github.ref_type == 'tag' || inputs.publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -87,6 +93,7 @@ jobs:
             --notes "Unsigned build of ${GITHUB_SHA::7}. Install through SideStore — add the source https://mcduckler.github.io/photoshopper-ios/apps.json"
 
       - name: Update the SideStore source
+        if: github.ref_type == 'tag' || inputs.publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

@@ -186,7 +186,30 @@ extension API {
         return imageRequest("/api/luts/\(q)")
     }
 
+    /// The capture-sharpened display copy (what "original" shows).
     func basePreview(_ id: String) -> URLRequest { imageRequest("/api/photos/\(id)/preview") }
+
+    /// The unsharpened render input every server render starts from: 16-bit PNG, and the
+    /// 8-bit JPEG for servers that predate `/base16`.
+    func base16(_ id: String) -> URLRequest { imageRequest("/api/photos/\(id)/base16") }
+    func base8(_ id: String) -> URLRequest { imageRequest("/api/photos/\(id)/base") }
+
+    /// The film stage of a film recipe: the print before the print-side sliders, uncropped.
+    /// 16 bits on the home network, an 8-bit JPEG (≈1 MB instead of ≈14) when remote.
+    func filmPrint(_ id: String, recipe: JSONValue) async throws -> Data {
+        let fmt = onLAN ? "png16" : "jpeg"
+        let (d, _) = try await send(request("/api/photos/\(id)/film_print?long_edge=2048&fmt=\(fmt)", method: "POST", body: recipe.data, timeout: 90))
+        return d
+    }
+
+    /// The server is on this network (private address, .local or localhost), not behind the gate.
+    var onLAN: Bool {
+        guard let h = base.host?.lowercased() else { return false }
+        if h == "localhost" || h.hasSuffix(".local") { return true }
+        let p = h.split(separator: ".").compactMap { Int($0) }
+        guard p.count == 4 else { return false }
+        return p[0] == 10 || p[0] == 127 || (p[0] == 192 && p[1] == 168) || (p[0] == 172 && (16...31).contains(p[1])) || (p[0] == 169 && p[1] == 254)
+    }
 }
 
 /// The copy / paste clipboard for edits (a subset of a recipe), kept across launches.
