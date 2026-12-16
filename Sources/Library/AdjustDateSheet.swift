@@ -89,3 +89,41 @@ extension API {
         _ = try await send(request("/api/photos/dates", method: "POST", body: body, timeout: 60))
     }
 }
+
+/// From / to for the library search.
+struct DateRangeSheet: View {
+    @Binding var search: LibrarySearch
+    @Environment(\.dismiss) private var dismiss
+    @State private var useFrom = false
+    @State private var useTo = false
+    @State private var from = Date()
+    @State private var to = Date()
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Toggle("From", isOn: $useFrom)
+                if useFrom { DatePicker("From", selection: $from, displayedComponents: .date).datePickerStyle(.graphical) }
+                Toggle("To", isOn: $useTo)
+                if useTo { DatePicker("To", selection: $to, displayedComponents: .date).datePickerStyle(.graphical) }
+            }
+            .navigationTitle("Dates")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Apply") {
+                        search.from = useFrom ? from : nil
+                        search.to = useTo ? to : nil
+                        dismiss()
+                    }
+                }
+            }
+            .onAppear {
+                useFrom = search.from != nil; useTo = search.to != nil
+                from = search.from ?? Date(); to = search.to ?? Date()
+            }
+        }
+        .presentationDetents([.large])
+    }
+}

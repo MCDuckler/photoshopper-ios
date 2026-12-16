@@ -61,7 +61,23 @@ struct JSection: Identifiable { let key: String; let rows: [JRow]; let count: In
 final class LibraryModel: ObservableObject {
     @Published var scope: Scope = .all
     @Published var filter: RatingFilter = .any
+    /// What the grid and viewer show: `loaded` through the search.
     @Published private(set) var items: [PhotoItem] = []
+    /// Everything in the scope, as the server sent it.
+    private var loaded: [PhotoItem] = [] { didSet { refilter() } }
+    @Published var search = LibrarySearch() { didSet { if search != oldValue { refilter() } } }
+
+    private func refilter() {
+        items = search.isEmpty ? loaded : loaded.filter(search.matches)
+        layoutKey = ""
+    }
+
+    /// Cameras / lenses / film stocks / keywords in this scope, for the search menus.
+    var facets: (cameras: [String], lenses: [String], films: [String], keywords: [String]) {
+        func uniq(_ xs: [String?]) -> [String] { Array(Set(xs.compactMap { $0 }.filter { !$0.isEmpty })).sorted() }
+        return (uniq(loaded.map(\.camera)), uniq(loaded.map(\.lens)), uniq(loaded.map(\.film)),
+                uniq(loaded.flatMap { $0.keywords ?? [] }))
+    }
     @Published private(set) var loading = false
     @Published var folders: [Folder] = []
     @Published var phoneIDs: Set<String> = []
@@ -96,7 +112,7 @@ final class LibraryModel: ObservableObject {
         guard let api = AppModel.shared.api else { return }
         if case .album(let id, _) = scope, b.albums.contains(id) { await reload(api); return }
         if b.reload { await reload(api); return }
-        let mine = b.ids.filter { id in items.contains { $0.id == id } }
+        let mine = b.ids.filter { id in loaded.contains { $0.id == id } }
         guard !mine.isEmpty, let fresh = try? await api.items(Array(mine)) else {
             // flags on photos not in this list can bring them into Favourites / Hidden / Deleted
             if !b.ids.isEmpty, [Scope.favorites, .hidden, .deleted].contains(scope) { await reload(api) }
@@ -108,7 +124,7 @@ final class LibraryModel: ObservableObject {
     /// Replace these items in place; drop the ones that no longer belong here.
     func patch(_ fresh: [PhotoItem]) {
         let byID = Dictionary(fresh.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        items = items.compactMap { old in
+        loaded = loaded.compactMap { old in
             guard let n = byID[old.id] else { return old }
             return fits(n) ? n : nil
         }
@@ -118,11 +134,11 @@ final class LibraryModel: ObservableObject {
     /// Optimistic local flag change, then the server; reverts on failure.
     func setFlags(_ ids: [String], favorite: Bool? = nil, hidden: Bool? = nil, api: API?) async -> Bool {
         guard let api, !ids.isEmpty else { return false }
-        let before = items
+        let before = loaded
         let set = Set(ids)
-        patch(items.filter { set.contains($0.id) }.map { var p = $0; if let favorite { p.favorite = favorite }; if let hidden { p.hidden = hidden }; return p })
+        patch(loaded.filter { set.contains($0.id) }.map { var p = $0; if let favorite { p.favorite = favorite }; if let hidden { p.hidden = hidden }; return p })
         do { try await api.setFlags(ids, favorite: favorite, hidden: hidden); return true }
-        catch { items = before; layoutKey = ""; self.error = error.localizedDescription; return false }
+        catch { loaded = before; layoutKey = ""; self.error = error.localizedDescription; return false }
     }
 
     enum TrashOutcome { case done, published([String]), failed }
@@ -132,7 +148,7 @@ final class LibraryModel: ObservableObject {
         do {
             try await api.trash(ids, force: force)
             let set = Set(ids)
-            patch(items.filter { set.contains($0.id) }.map { var p = $0; p.deleted_at = Date().timeIntervalSince1970; return p })
+            patch(loaded.filter { set.contains($0.id) }.map { var p = $0; p.deleted_at = Date().timeIntervalSince1970; return p })
             selected.subtract(ids)
             return .done
         } catch let r as TrashRefused {
@@ -145,7 +161,7 @@ final class LibraryModel: ObservableObject {
         do {
             try await api.restore(ids)
             let set = Set(ids)
-            patch(items.filter { set.contains($0.id) }.map { var p = $0; p.deleted_at = nil; return p })
+            patch(loaded.filter { set.contains($0.id) }.map { var p = $0; p.deleted_at = nil; return p })
             selected.subtract(ids)
             return true
         } catch { self.error = error.localizedDescription; return false }
@@ -156,7 +172,7 @@ final class LibraryModel: ObservableObject {
         do {
             try await api.deleteNow(ids)
             let set = Set(ids)
-            items.removeAll { set.contains($0.id) }
+            loaded.removeAll { set.contains($0.id) }
             selected.subtract(ids)
             layoutKey = ""
             return true
@@ -167,15 +183,15 @@ final class LibraryModel: ObservableObject {
         switch c {
         case .rating(let ids, let r):
             let set = Set(ids)
-            for i in items.indices where set.contains(items[i].id) { items[i].rating = r }
+            var l = loaded; for i in l.indices where set.contains(l[i].id) { l[i].rating = r }; loaded = l
             layoutKey = ""
         case .edited(let id, let has, let at):
-            if let i = items.firstIndex(where: { $0.id == id }) { items[i].has_edit = has; items[i].edited_at = has ? at : nil }
+            if let i = loaded.firstIndex(where: { $0.id == id }) { loaded[i].has_edit = has; loaded[i].edited_at = has ? at : nil }
             layoutKey = ""
         case .album(let albumID, let ids, let added):
             if !added, case .album(let open, _) = scope, open == albumID {
                 let set = Set(ids)
-                items.removeAll { set.contains($0.id) }
+                loaded.removeAll { set.contains($0.id) }
                 layoutKey = ""
             }
         }
@@ -202,7 +218,7 @@ final class LibraryModel: ObservableObject {
                 guard my == gen else { return }
                 all.append(contentsOf: page.items)
                 cursor = page.next_cursor
-                items = all      // show the first page right away
+                loaded = all      // show the first page right away
             } catch {
                 if my == gen { self.error = error.localizedDescription }
                 return
@@ -220,7 +236,7 @@ final class LibraryModel: ObservableObject {
     }
 
     func update(_ item: PhotoItem) {
-        if let i = items.firstIndex(where: { $0.id == item.id }) { items[i] = item; layoutKey = "" }
+        if let i = loaded.firstIndex(where: { $0.id == item.id }) { loaded[i] = item; layoutKey = "" }
     }
 
     func toggle(_ id: String) {
@@ -244,7 +260,7 @@ final class LibraryModel: ObservableObject {
         do {
             try await api.removeFromPhone(ids)
             phoneIDs.subtract(ids)
-            if scope == .phone { items.removeAll { ids.contains($0.id) }; layoutKey = "" }
+            if scope == .phone { loaded.removeAll { ids.contains($0.id) }; layoutKey = "" }
             return true
         } catch { self.error = error.localizedDescription; return false }
     }
@@ -300,5 +316,48 @@ final class LibraryModel: ObservableObject {
         let parts = key.split(separator: ":")
         guard parts.count == 2, let m = Int(parts[1]), (1...12).contains(m) else { return "Undated" }
         return "\(DateFormatter().monthSymbols[m - 1]) \(parts[0])".uppercased()
+    }
+}
+
+/// On-device search over the loaded scope: free text (file name, caption, keywords,
+/// camera, lens, film) plus exact facets.
+struct LibrarySearch: Equatable {
+    var text = ""
+    var camera: String?
+    var lens: String?
+    var film: String?
+    var keyword: String?
+    var editedOnly = false
+    var from: Date?
+    var to: Date?
+
+    var isEmpty: Bool {
+        text.trimmingCharacters(in: .whitespaces).isEmpty && camera == nil && lens == nil && film == nil
+            && keyword == nil && !editedOnly && from == nil && to == nil
+    }
+
+    private static func exif(_ d: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy:MM:dd"
+        return f.string(from: d)
+    }
+
+    func matches(_ p: PhotoItem) -> Bool {
+        if let camera, p.camera != camera { return false }
+        if let lens, p.lens != lens { return false }
+        if let film, p.film != film { return false }
+        if let keyword, !(p.keywords ?? []).contains(keyword) { return false }
+        if editedOnly && !p.has_edit { return false }
+        if from != nil || to != nil {
+            guard let d = p.capture_dt?.prefix(10) else { return false }
+            if let from, d < Self.exif(from) { return false }
+            if let to, d > Self.exif(to) { return false }
+        }
+        let words = text.lowercased().split(separator: " ").map(String.init)
+        if words.isEmpty { return true }
+        let hay = ([p.filename, p.caption, p.camera, p.lens, p.film] + (p.keywords ?? []).map { Optional($0) })
+            .compactMap { $0?.lowercased() }.joined(separator: " ")
+        return words.allSatisfy { hay.contains($0) }
     }
 }

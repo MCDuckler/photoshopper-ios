@@ -22,6 +22,7 @@ struct LibraryView: View {
     @State private var confirmPublished: [String]?
     @State private var confirmDeleteNow = false
     @State private var adjustingDates: [String]?
+    @State private var showDates = false
     @ObservedObject private var imports = ImportEngine.shared
     @ObservedObject private var cams = CameraBrowser.shared
     @ObservedObject private var films = FilmCatalog.shared
@@ -71,6 +72,9 @@ struct LibraryView: View {
                 }
             } message: { Text("They leave the library. The files stay in the computer's trash until it's emptied.") }
             .task { await films.load(app.api) }
+            .searchable(text: $lib.search.text, placement: .toolbar, prompt: "Name, caption, keyword, lens…")
+            .safeAreaInset(edge: .top) { if !lib.selecting { searchChips } }
+            .sheet(isPresented: $showDates) { DateRangeSheet(search: $lib.search) }
             .onChange(of: app.libraryScope) { _, s in
                 guard let s else { return }
                 showImport = false
@@ -177,6 +181,68 @@ struct LibraryView: View {
 
     // MARK: toolbar
 
+    @ViewBuilder private var searchMenus: some View {
+        let f = lib.facets
+        if !f.cameras.isEmpty { facetMenu("Camera", f.cameras, \.camera) }
+        if !f.lenses.isEmpty { facetMenu("Lens", f.lenses, \.lens) }
+        if !f.films.isEmpty { facetMenu("Film", f.films, \.film) { films.label($0) } }
+        if !f.keywords.isEmpty { facetMenu("Keyword", f.keywords, \.keyword) }
+        Toggle("Edited only", isOn: $lib.search.editedOnly)
+        Button { showDates = true } label: { Label("Dates…", systemImage: "calendar") }
+        if !lib.search.isEmpty {
+            Button("Clear Search", role: .destructive) { lib.search = LibrarySearch() }
+        }
+    }
+
+    private func facetMenu(_ title: String, _ values: [String], _ key: WritableKeyPath<LibrarySearch, String?>,
+                           label: @escaping (String) -> String = { $0 }) -> some View {
+        Menu(title) {
+            Button("Any") { lib.search[keyPath: key] = nil }
+            Divider()
+            ForEach(values, id: \.self) { v in
+                Button { lib.search[keyPath: key] = v } label: {
+                    if lib.search[keyPath: key] == v { Label(label(v), systemImage: "checkmark") } else { Text(label(v)) }
+                }
+            }
+        }
+    }
+
+    /// Active search facets as removable chips.
+    @ViewBuilder private var searchChips: some View {
+        let s = lib.search
+        let chips: [(String, () -> Void)] = [
+            s.camera.map { c in (c, { lib.search.camera = nil }) },
+            s.lens.map { l in (l, { lib.search.lens = nil }) },
+            s.film.map { f in (films.label(f), { lib.search.film = nil }) },
+            s.keyword.map { k in ("#" + k, { lib.search.keyword = nil }) },
+            s.editedOnly ? ("Edited", { lib.search.editedOnly = false }) : nil,
+            (s.from != nil || s.to != nil) ? (dateText(s), { lib.search.from = nil; lib.search.to = nil }) : nil,
+        ].compactMap { $0 }
+        if !chips.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(chips.indices, id: \.self) { i in
+                        Button(action: chips[i].1) {
+                            HStack(spacing: 4) { Text(chips[i].0); Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
+                                .font(.custom("Helvetica Neue", size: 12))
+                                .padding(.horizontal, 10).padding(.vertical, 5)
+                                .background(Theme.red.opacity(0.12), in: Capsule()).foregroundStyle(Theme.red)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 12).padding(.vertical, 6)
+            }
+            .background(.bar)
+        }
+    }
+
+    private func dateText(_ s: LibrarySearch) -> String {
+        let a = s.from?.formatted(date: .abbreviated, time: .omitted) ?? "…"
+        let b = s.to?.formatted(date: .abbreviated, time: .omitted) ?? "…"
+        return "\(a) – \(b)"
+    }
+
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .principal) {
             Button { showScopes = true } label: {
@@ -199,8 +265,10 @@ struct LibraryView: View {
                 Picker("Sort", selection: Binding(get: { lib.sort }, set: { lib.sort = $0; Task { await lib.reload(app.api) } })) {
                     ForEach(SortOrder.allCases) { Text($0.label).tag($0) }
                 }
+                Divider()
+                searchMenus
             } label: {
-                Image(systemName: lib.filter == .any ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+                Image(systemName: lib.filter == .any && lib.search.isEmpty ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
             }
             .onChange(of: lib.filter) { _, _ in Task { await lib.reload(app.api) } }
         }
