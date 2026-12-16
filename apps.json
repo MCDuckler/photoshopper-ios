@@ -15,11 +15,21 @@
       "iconURL": "https://mcduckler.github.io/photoshopper-ios/icon.png",
       "tintColor": "#E4002B",
       "category": "photo-video",
-      "version": "0.7.0",
-      "versionDate": "2026-10-06T11:57:32Z",
-      "downloadURL": "https://github.com/MCDuckler/photoshopper-ios/releases/download/ios-0.7.0-202610061155/Photoshopper3000.ipa",
-      "size": 1405504,
+      "version": "0.8.0",
+      "versionDate": "2026-12-16T17:10:58Z",
+      "downloadURL": "https://github.com/MCDuckler/photoshopper-ios/releases/download/ios-0.8.0-202612161705/Photoshopper3000.ipa",
+      "size": 2286781,
       "versions": [
+        {
+          "version": "0.8.0",
+          "buildVersion": "202612161705",
+          "date": "2026-12-16T17:10:58Z",
+          "localizedDescription": "Build 202612161705",
+          "downloadURL": "https://github.com/MCDuckler/photoshopper-ios/releases/download/ios-0.8.0-202612161705/Photoshopper3000.ipa",
+          "size": 2286781,
+          "sha256": "016691d5dc6b41b482b933697095645a6f337089711a6bd04e2cbb850ac4d6e4",
+          "minOSVersion": "17.0"
+        },
         {
           "version": "0.7.0",
           "buildVersion": "202610061155",
