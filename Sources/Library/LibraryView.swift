@@ -67,6 +67,14 @@ struct LibraryView: View {
                 }
             } message: { Text("They leave the library. The files stay in the computer's trash until it's emptied.") }
             .task { await films.load(app.api) }
+            .onChange(of: app.libraryScope) { _, s in
+                guard let s else { return }
+                showImport = false
+                lib.endSelection()
+                lib.scope = s
+                app.libraryScope = nil
+                Task { await lib.reload(app.api) }
+            }
             .safeAreaInset(edge: .top) {
                 if !cams.sources.isEmpty && !imports.active && !lib.selecting {
                     Button { showImport = true } label: {

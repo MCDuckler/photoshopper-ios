@@ -27,6 +27,8 @@ final class AppModel: ObservableObject {
 
     @Published var tab: AppTab = .library
     @Published var reviewRequest: ReviewRequest?
+    /// Somewhere else asks the Library to open this scope (e.g. a finished import's folder).
+    @Published var libraryScope: Scope?
 
     /// Library → Review with the library's scope and filter.
     func startReview(scope: Scope, filter: RatingFilter) {

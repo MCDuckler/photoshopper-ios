@@ -37,8 +37,11 @@ jobs:
 
       - name: Generate the project
         run: |
-          brew install xcodegen
-          xcodegen generate
+          # the release zip: seconds, where brew install takes minutes on Intel runners
+          curl -fsSL -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip \
+            && unzip -q /tmp/xcodegen.zip -d /tmp/xg && XG=/tmp/xg/xcodegen/bin/xcodegen \
+            || { brew install xcodegen; XG=xcodegen; }
+          "$XG" generate
 
       - name: Version
         id: v

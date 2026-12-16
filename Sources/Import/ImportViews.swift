@@ -343,6 +343,12 @@ struct ImportBatchView: View {
                     if b.count(.failed) > 0 {
                         Button("Retry \(b.count(.failed)) failed") { Task { await engine.retryFailed(b.id) } }
                     }
+                    if let folder = b.folder, b.count(.done) > 0 {
+                        Button("Show in Library") {
+                            AppModel.shared.libraryScope = .folder(folder)
+                            AppModel.shared.tab = .library
+                        }
+                    }
                     if b.state == .finished && engine.hasSource(b) && (engine.source(b)?.canDelete ?? false) && b.cleared == nil {
                         Button("Clear imported photos from \(b.sourceTitle)…", role: .destructive) { confirmClear = true }
                             .disabled(clearing != nil)
