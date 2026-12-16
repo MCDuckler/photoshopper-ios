@@ -312,3 +312,28 @@ film UI; F0 first because the editor is currently wrong for almost every photo.
 3. Verified card clear on iPad: include, or keep card deletion desktop-only?
 4. Order: import (F3) before film editing (F1)?
 5. Version/branding stays Photoshopper3000, SideStore distribution unchanged?
+
+---
+
+## Status (2026-12-16)
+
+Decisions taken (user: "start"; defaults from §6): server renders film (X1 not done);
+16-bit base for all editing (user: LUT photos will move to film anyway, so re-render cost
+doesn't matter); cellular imports off by default; verified card clear included; F3 before F1.
+
+**Built (branch `f0-film`, CI compile pending at time of writing; never run on a device):**
+- F0: recipe `film` + LUT paused semantics, film-print texture (server `/film_print`) with
+  print-side sliders live in Metal, `/base16` 16-bit input for non-film photos (fixes the
+  double-sharpened preview), straighten (shader + Crop dial; matches the server to 1e-4 px).
+- F3: import from card reader/camera (ImageCaptureCore) and Files; fingerprint + check;
+  staging with sha256 and copy-ahead budget; background chunk uploads with resume; verified
+  card clear (`/import/verify`); Library import button/ring/card banner; Settings.
+- F1: Film panel (stock tiles via `/film_tile`, paper, sliders, filtration pad, format,
+  diffusion), stock compare, batch film from Library, `/film/catalog`.
+
+Server (photo-edit `lumen-photos`): b5801f8 base16 + film_print, 4e46270 import/verify,
+4b4f8e2 film catalogue + tiles. Renderer (lumen-apps `photos`): d5d6556 `--print`,
+`--catalog` commit after it; installed to ~/.local/bin/p3k-film.
+
+**Not built yet:** F2 (sections/items/SSE library), F4, F5, F6, S3, S7, S8, Photos-library
+import source, remote/LAN dual endpoint (1.1), HEIC 10-bit for remote.
