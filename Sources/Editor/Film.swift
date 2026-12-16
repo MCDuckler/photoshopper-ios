@@ -245,8 +245,9 @@ struct FiltrationPad: View {
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 0)
                     .onChanged { v in
-                        let ny = max(-range, min(range, ((v.location.x / w) * 2 - 1) * range)).rounded()
-                        let nm = max(-range, min(range, (1 - (v.location.y / h) * 2) * range)).rounded()
+                        let fx = Double(v.location.x / w), fy = Double(v.location.y / h)
+                        let ny = max(-range, min(range, (fx * 2 - 1) * range)).rounded()
+                        let nm = max(-range, min(range, (1 - fy * 2) * range)).rounded()
                         onChange(abs(ny) < 2 ? 0 : ny, abs(nm) < 2 ? 0 : nm)
                     }
                     .onEnded { _ in onEnd() })

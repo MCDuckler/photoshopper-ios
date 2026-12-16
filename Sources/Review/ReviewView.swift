@@ -129,11 +129,14 @@ struct ReviewView: View {
 
     private var progress: CGFloat { min(1, hypot(drag.width, drag.height) / threshold) }
 
-    private func card(_ p: PhotoItem, top: Bool) -> some View {
-        let size = cardSize(p)
-        let behind = 0.93 + 0.07 * progress
-        return CardFace(item: p, api: app.api, size: size, zoom: top ? zoom : 1, pan: top ? pan : .zero, sharp: top && zoom > 1.6)
-            .overlay { Stamps(drag: top ? drag : .zero, threshold: threshold, keepRating: keepRating) }
+    // Split in typed steps: one long chain of ternaries is too much for the type checker.
+    private func cardFace(_ p: PhotoItem, top: Bool, size: CGSize) -> some View {
+        let showQuick: Bool = top && !holding && !zoomed
+        let z: CGFloat = top ? zoom : 1
+        let pn: CGSize = top ? pan : .zero
+        let d: CGSize = top ? drag : .zero
+        return CardFace(item: p, api: app.api, size: size, zoom: z, pan: pn, sharp: top && zoom > 1.6)
+            .overlay { Stamps(drag: d, threshold: threshold, keepRating: keepRating) }
             .overlay {
                 CardGestures(
                     zoomed: zoomed,
@@ -142,11 +145,23 @@ struct ReviewView: View {
                     onPinch: pinched, onDoubleTap: { doubleTapped($0, size) })
                 .allowsHitTesting(top)
             }
-            .overlay(alignment: .topLeading) { quickAlbum.opacity(top && !holding && !zoomed ? 1 : 0).allowsHitTesting(top && !holding && !zoomed) }
-            .scaleEffect(top ? (holding ? 0.6 : 1) : behind, anchor: top && holding ? .top : .center)
-            .rotationEffect(.degrees(top ? Double(drag.width / 18) : 0))
-            .offset(top ? drag : CGSize(width: 0, height: 12 * (1 - progress)))
-            .brightness(top ? 0 : Double(-0.06 * (1 - progress)))
+            .overlay(alignment: .topLeading) { quickAlbum.opacity(showQuick ? 1 : 0).allowsHitTesting(showQuick) }
+    }
+
+    private func card(_ p: PhotoItem, top: Bool) -> some View {
+        let size = cardSize(p)
+        let rest: CGFloat = 1 - progress
+        let behind: CGFloat = 0.93 + 0.07 * progress
+        let scale: CGFloat = top ? (holding ? 0.6 : 1) : behind
+        let anchor: UnitPoint = top && holding ? .top : .center
+        let angle: Angle = .degrees(top ? Double(drag.width / 18) : 0)
+        let off: CGSize = top ? drag : CGSize(width: 0, height: 12 * rest)
+        let dim: Double = top ? 0 : Double(-0.06 * rest)
+        return cardFace(p, top: top, size: size)
+            .scaleEffect(scale, anchor: anchor)
+            .rotationEffect(angle)
+            .offset(off)
+            .brightness(dim)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(p.filename ?? "Photo")
             .accessibilityValue(ratingText(p.rating))

@@ -18,7 +18,7 @@ final class CameraBrowser: NSObject, ObservableObject, ICDeviceBrowserDelegate {
     override init() {
         super.init()
         browser.delegate = self
-        authorized = browser.contentsAuthorizationStatus() == .authorized
+        authorized = browser.contentsAuthorizationStatus == .authorized
         if authorized { start() }
     }
 
@@ -42,7 +42,7 @@ final class CameraBrowser: NSObject, ObservableObject, ICDeviceBrowserDelegate {
 
     /// Deleting from the card needs control authorisation on top.
     func requestControl() async -> Bool {
-        if browser.controlAuthorizationStatus() == .authorized { return true }
+        if browser.controlAuthorizationStatus == .authorized { return true }
         let status: ICAuthorizationStatus = await withCheckedContinuation { c in
             browser.requestControlAuthorization { c.resume(returning: $0) }
         }
