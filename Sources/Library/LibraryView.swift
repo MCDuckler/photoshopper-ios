@@ -23,6 +23,7 @@ struct LibraryView: View {
     @State private var confirmDeleteNow = false
     @State private var adjustingDates: [String]?
     @State private var showDates = false
+    @State private var denoising: [String]?
     @ObservedObject private var imports = ImportEngine.shared
     @ObservedObject private var cams = CameraBrowser.shared
     @ObservedObject private var films = FilmCatalog.shared
@@ -75,6 +76,9 @@ struct LibraryView: View {
             .searchable(text: $lib.search.text, placement: .toolbar, prompt: "Name, caption, keyword, lens…")
             .safeAreaInset(edge: .top) { if !lib.selecting { searchChips } }
             .sheet(isPresented: $showDates) { DateRangeSheet(search: $lib.search) }
+            .sheet(isPresented: Binding(get: { denoising != nil }, set: { if !$0 { denoising = nil } })) {
+                DenoiseSheet(ids: denoising ?? []) { flash($0) }.environmentObject(app)
+            }
             .onChange(of: app.libraryScope) { _, s in
                 guard let s else { return }
                 showImport = false
@@ -460,6 +464,7 @@ struct LibraryView: View {
                 }
             }
             Button { adjustingDates = ids } label: { Label("Adjust Date & Time…", systemImage: "calendar.badge.clock") }
+            Button { denoising = ids } label: { Label("Denoise…", systemImage: "wand.and.stars") }
             Button(role: .destructive) { Task { await trash(ids, force: false) } } label: { Label("Delete", systemImage: "trash") }
         }
     }
