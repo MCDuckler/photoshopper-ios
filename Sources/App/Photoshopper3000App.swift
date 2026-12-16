@@ -1,13 +1,24 @@
 import SwiftUI
 import BackgroundTasks
 
+/// Only for the background upload session: iOS relaunches the app to report chunk uploads.
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+                     completionHandler: @escaping () -> Void) {
+        guard identifier == UploadTransport.identifier else { completionHandler(); return }
+        Task { @MainActor in ImportEngine.shared.transport.backgroundCompletion = completionHandler }
+    }
+}
+
 @main
 struct Photoshopper3000App: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var model = AppModel.shared
     @Environment(\.scenePhase) private var phase
 
     init() {
         BackgroundSync.register()
+        Task { @MainActor in _ = ImportEngine.shared }
     }
 
     var body: some Scene {

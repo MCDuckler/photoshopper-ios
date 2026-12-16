@@ -193,6 +193,16 @@ enum Settings {
         get { d.object(forKey: "wifiOnly") as? Bool ?? true }
         set { d.set(newValue, forKey: "wifiOnly") }
     }
+    /// Imports may use cellular data (off: they wait for Wi-Fi).
+    static var importCellular: Bool {
+        get { d.object(forKey: "importCellular") as? Bool ?? false }
+        set { d.set(newValue, forKey: "importCellular") }
+    }
+    /// How many GB of copied-but-not-uploaded photos the app may hold at once.
+    static var importStagingGB: Int {
+        get { d.object(forKey: "importStagingGB") as? Int ?? 4 }
+        set { d.set(newValue, forKey: "importStagingGB") }
+    }
     static var albumName: String {
         get { d.string(forKey: "albumName") ?? "Photoshopper" }
         set { d.set(newValue, forKey: "albumName") }

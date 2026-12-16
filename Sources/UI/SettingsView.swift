@@ -5,6 +5,8 @@ struct SettingsView: View {
     @State private var background = Settings.backgroundSync
     @State private var wifiOnly = Settings.wifiOnly
     @State private var album = Settings.albumName
+    @State private var importCellular = Settings.importCellular
+    @State private var stagingGB = Settings.importStagingGB
     @State private var rescanText: String?
     @State private var confirmReset = false
     @AppStorage("reviewKeepRating") private var keepRating = 5
@@ -41,6 +43,14 @@ struct SettingsView: View {
                         .onChange(of: wifiOnly) { _, v in Settings.wifiOnly = v }
                 } header: { Text("Background") } footer: {
                     Text("iOS decides when background syncs run — usually overnight on the charger. Opening the app always syncs.")
+                }
+                Section {
+                    Toggle("Use cellular data", isOn: $importCellular)
+                        .onChange(of: importCellular) { _, v in Settings.importCellular = v }
+                    Stepper("Copy ahead: \(stagingGB) GB", value: $stagingGB, in: 1...32)
+                        .onChange(of: stagingGB) { _, v in Settings.importStagingGB = v }
+                } header: { Text("Import") } footer: {
+                    Text("Imports copy photos off the card into the app, then upload them in the background. Copy ahead is how much may wait on this device at once; the card can be removed as soon as everything is copied.")
                 }
                 Section {
                     TextField("Album name", text: $album)

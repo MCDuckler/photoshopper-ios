@@ -17,6 +17,9 @@ struct LibraryView: View {
     @State private var exporting: String?
     @State private var shareFiles: ShareBatch?
     @State private var confirmClear = false
+    @State private var showImport = false
+    @ObservedObject private var imports = ImportEngine.shared
+    @ObservedObject private var cams = CameraBrowser.shared
     private let gap: CGFloat = 6
 
     var body: some View {
@@ -44,6 +47,26 @@ struct LibraryView: View {
                 }
             }
             .sheet(item: $shareFiles) { b in ShareSheet(items: b.urls).ignoresSafeArea() }
+            .sheet(isPresented: $showImport) { ImportHubView().environmentObject(app) }
+            .safeAreaInset(edge: .top) {
+                if !cams.sources.isEmpty && !imports.active && !lib.selecting {
+                    Button { showImport = true } label: {
+                        HStack {
+                            Image(systemName: "sdcard")
+                            Text("\(cams.sources[0].title) connected").font(.custom("Helvetica Neue", size: 13).weight(.medium))
+                            Spacer()
+                            Theme.label("Import")
+                        }
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                        .background(.bar)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .p3kImported)) { _ in
+                Task { await lib.reload(app.api) }
+            }
+            .onChange(of: imports.notice) { _, n in if let n { flash(n); imports.notice = nil } }
             .sheet(isPresented: $showAlbumPicker) {
                 AlbumPicker(photoIDs: ordered(lib.selected)) { msg in flash(msg); lib.endSelection() }
                     .environmentObject(app)
@@ -149,6 +172,23 @@ struct LibraryView: View {
                 Image(systemName: lib.filter == .any ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
             }
             .onChange(of: lib.filter) { _, _ in Task { await lib.reload(app.api) } }
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Button { showImport = true } label: {
+                if imports.active {
+                    ZStack {
+                        Circle().stroke(Color.secondary.opacity(0.3), lineWidth: 2.5)
+                        Circle().trim(from: 0, to: imports.progress).stroke(Theme.red, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                        Image(systemName: "arrow.up").font(.system(size: 10, weight: .bold))
+                    }
+                    .frame(width: 22, height: 22)
+                } else {
+                    Image(systemName: "square.and.arrow.down.on.square")
+                }
+            }
+            .accessibilityLabel(imports.active ? "Importing, \(Int(imports.progress * 100)) percent" : "Import photos")
+            .disabled(lib.selecting)
         }
         ToolbarItem(placement: .topBarTrailing) {
             Button { app.startReview(scope: lib.scope, filter: lib.filter) } label: { Image(systemName: "rectangle.stack") }
