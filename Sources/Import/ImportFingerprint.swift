@@ -21,7 +21,8 @@ enum ImportFingerprint {
 
     /// Byte ranges a source reads for the fingerprint: (offset, length) pairs.
     static func ranges(size: Int64) -> [(Int64, Int64)] {
-        size <= 2 * chunk ? [(0, size)] : [(0, chunk), (size - chunk, chunk)]
+        let zero: Int64 = 0
+        return size <= 2 * chunk ? [(zero, size)] : [(zero, chunk), (size - chunk, chunk)]
     }
 
     /// From the parts `ranges(size:)` asked for, in order.
