@@ -36,6 +36,9 @@ struct ConnectView: View {
                         Button("Scan QR code") { scanning = true }
                     }
                 }
+                Section {
+                    NavigationLink("Away from home? Set up remote access") { RemoteView() }
+                } footer: { Text("Uses the remote address and device token when the server isn't on this network.") }
                 if let error { Section { Text(error).foregroundStyle(Theme.red) } }
             }
             .navigationTitle(first ? "Connect" : "Server")
@@ -47,7 +50,7 @@ struct ConnectView: View {
                     Task {
                         busy = true
                         if await model.connect(qr: code) { error = nil; await model.sync(reason: "manual") }
-                        else { error = "That QR code is not a Photoshopper pairing code." }
+                        else { error = "That QR code is not a Photoshopper pairing or remote code." }
                         busy = false
                     }
                 }

@@ -79,7 +79,7 @@ enum ExifDate {
 @MainActor
 final class FilesSource: ImportSource {
     let roots: [URL]
-    private var scoped: [URL] = []
+    private nonisolated(unsafe) var scoped: [URL] = []
     private var byID: [String: URL] = [:]
     let sourceID: String
     let title: String

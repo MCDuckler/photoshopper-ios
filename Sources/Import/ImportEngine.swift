@@ -384,7 +384,7 @@ final class ImportEngine: ObservableObject {
             hashed.append((it, sha, cand))
         }
         progress("Asking the server…")
-        let res = try await api.importVerify(hashed.map { ($0.0.fp, $0.0.size, $0.1) })
+        let res = try await api.importVerify(hashed.map { (fp: $0.0.fp, size: $0.0.size, sha256: $0.1) })
         let ok = Set(res.items.filter(\.verified).map(\.fp))
         let del = hashed.filter { ok.contains($0.0.fp) }.map(\.2)
         progress("Deleting \(del.count) from the card…")
@@ -474,7 +474,7 @@ final class ImportEngine: ObservableObject {
 /// suspended and relaunches the app to report results.
 final class UploadTransport: NSObject, URLSessionDataDelegate {
     static let identifier = "dance.duckduck.p3k.import"
-    var onFinish: ((String, Int, Data, Error?) -> Void)?
+    var onFinish: (@Sendable (String, Int, Data, Error?) -> Void)?
     /// From `application(_:handleEventsForBackgroundURLSession:)`, called once the
     /// session has delivered everything.
     var backgroundCompletion: (() -> Void)?

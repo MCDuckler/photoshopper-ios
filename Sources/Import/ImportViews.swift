@@ -23,7 +23,7 @@ struct ImportHubView: View {
         NavigationStack {
             List {
                 Section {
-                    ForEach(cams.sources, id: \.sourceID) { s in
+                    ForEach(cams.sources, id: \.self) { s in
                         Button { target = ImportTarget(source: s) } label: {
                             Label(s.title, systemImage: s.symbol)
                         }
