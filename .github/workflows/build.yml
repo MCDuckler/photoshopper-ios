@@ -32,6 +32,8 @@ jobs:
         run: |
           sudo xcode-select -s "$(ls -d /Applications/Xcode_[0-9]*.app | grep -v beta | sort -V | tail -1)"
           xcodebuild -version
+          # Xcode 26 ships the Metal compiler separately (Preview.metal needs it)
+          xcodebuild -downloadComponent MetalToolchain || true
 
       - name: Generate the project
         run: |
