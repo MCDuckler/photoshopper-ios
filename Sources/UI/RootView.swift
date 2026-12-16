@@ -7,7 +7,7 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            if model.serverURL.isEmpty {
+            if !model.configured {
                 ConnectView(first: true)
             } else {
                 VStack(spacing: 0) {
@@ -23,7 +23,8 @@ struct RootView: View {
             }
         }
         .task {
-            if !model.serverURL.isEmpty { _ = await model.connect(url: model.serverURL) }
+            model.startRouting()
+            await model.probe()
             await Outbox.shared.flush()
         }
         .onReceive(heartbeat) { _ in Task { await Outbox.shared.flush() } }
@@ -42,8 +43,7 @@ struct HomeView: View {
                         Star().fill(Theme.red).frame(width: 14, height: 14)
                         Theme.label("Photoshopper3000")
                         Spacer()
-                        Circle().fill(model.connected ? Color.green : Theme.red).frame(width: 7, height: 7)
-                        Theme.meta(model.connected ? "Connected" : "Offline")
+                        RouteBadge()
                     }
                     Hairline()
 

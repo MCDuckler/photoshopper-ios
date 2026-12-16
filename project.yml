@@ -36,6 +36,9 @@ targets:
         NSPhotoLibraryAddUsageDescription: Photoshopper3000 adds your rendered photos to a Photos album.
         NSLocalNetworkUsageDescription: Photoshopper3000 finds your Photoshopper server on the local network.
         NSBonjourServices: [_photoedit._tcp]
+        CFBundleURLTypes:
+          - CFBundleURLName: dance.duckduck.p3k
+            CFBundleURLSchemes: [p3k]
         NSCameraUsageDescription: Scan the pairing QR code shown by the Photoshopper server.
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true

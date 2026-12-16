@@ -36,17 +36,31 @@ struct Export {
 enum APIError: LocalizedError {
     case status(Int, String)
     case stale(String)
+    /// The remote gate turned the device token down.
+    case gate
     var errorDescription: String? {
         switch self {
         case .status(let c, let m): return "HTTP \(c): \(m)"
         case .stale: return "Edit changed on the server"
+        case .gate: return "The remote device token was refused"
         }
     }
 }
 
 struct API {
-    let base: URL
-    let token: String?
+    /// Fixed endpoint (probes, pairing); nil = follow `Route.shared`.
+    private let fixed: (URL, String?)?
+
+    init(base: URL, token: String?) { fixed = (base, token) }
+    private init() { fixed = nil }
+
+    /// Whatever route is live when each request is made.
+    static let live = API()
+
+    var isLive: Bool { fixed == nil }
+
+    var base: URL { fixed?.0 ?? Route.shared.current?.0 ?? URL(string: "http://127.0.0.1:9")! }
+    var token: String? { fixed != nil ? fixed?.1 : Route.shared.current?.1 }
 
     private static let session: URLSession = {
         let c = URLSessionConfiguration.default
@@ -57,25 +71,42 @@ struct API {
     }()
 
     func request(_ path: String, method: String = "GET", body: Data? = nil, timeout: TimeInterval = 20) -> URLRequest {
+        let (base, token) = fixed ?? Route.shared.current ?? (self.base, nil)
         var r = URLRequest(url: URL(string: base.absoluteString + path)!)
         r.httpMethod = method
         r.timeoutInterval = timeout
-        if let token { r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        if let token, !token.isEmpty { r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         r.setValue(ClientID.value, forHTTPHeaderField: "X-Client-Id")
         if let body { r.httpBody = body; r.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         return r
     }
 
     func send(_ r: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let (d, resp) = try await Self.session.data(for: r)
+        let d: Data, resp: URLResponse
+        do {
+            (d, resp) = try await Self.session.data(for: r)
+        } catch let e as URLError {
+            if fixed == nil, Self.routeLost.contains(e.code) {
+                Task { @MainActor in AppModel.shared.networkTrouble() }
+            }
+            throw e
+        }
         guard let http = resp as? HTTPURLResponse else { throw APIError.status(0, "no response") }
+        if http.statusCode == 401, http.value(forHTTPHeaderField: "X-P3K-Gate") != nil {
+            if fixed == nil { Task { @MainActor in AppModel.shared.gateRefused() } }
+            throw APIError.gate
+        }
         if http.statusCode == 409 { throw APIError.stale(String(data: d, encoding: .utf8) ?? "") }
         guard (200..<300).contains(http.statusCode) else { throw APIError.status(http.statusCode, String(data: d, encoding: .utf8) ?? "") }
         return (d, http)
     }
 
-    func health() async throws -> Health {
-        let (d, _) = try await send(request("/api/health", timeout: 6))
+    /// Errors that mean "this route is gone", worth a re-probe (home ↔ remote).
+    static let routeLost: Set<URLError.Code> = [.cannotConnectToHost, .cannotFindHost, .timedOut, .networkConnectionLost,
+                                                .notConnectedToInternet, .dnsLookupFailed, .secureConnectionFailed]
+
+    func health(timeout: TimeInterval = 6) async throws -> Health {
+        let (d, _) = try await send(request("/api/health", timeout: timeout))
         return try JSONDecoder().decode(Health.self, from: d)
     }
 

@@ -24,9 +24,21 @@ struct SettingsView: View {
             Form {
                 Section("Server") {
                     NavigationLink { ConnectView() } label: {
-                        VStack(alignment: .leading) { Text(model.serverURL.isEmpty ? "Not set" : model.serverURL); Theme.meta(model.connected ? "Connected" : "Not reachable") }
+                        VStack(alignment: .leading) {
+                            Text(model.serverURL.isEmpty ? "Not set" : model.serverURL)
+                            Theme.meta(model.route == .home ? "Connected" : "Not on this network")
+                        }
                     }
                 }
+                Section {
+                    NavigationLink { RemoteView() } label: {
+                        VStack(alignment: .leading) {
+                            Text(model.remoteURL.isEmpty ? "Not set" : model.remoteURL)
+                            Theme.meta(model.remoteRefused ? "Token refused — set a new one"
+                                       : model.route == .remote ? "In use" : model.remoteURL.isEmpty ? "Reach the library from anywhere" : "Used when the server isn't on this network")
+                        }
+                    }
+                } header: { Text("Away from home") }
                 Section {
                     Picker("Swipe right gives", selection: $keepRating) {
                         ForEach((1...5).reversed(), id: \.self) { Text(String(repeating: "★", count: $0)).tag($0) }

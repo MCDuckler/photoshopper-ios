@@ -204,6 +204,7 @@ extension API {
 
     /// The server is on this network (private address, .local or localhost), not behind the gate.
     var onLAN: Bool {
+        if isLive { return Route.shared.kind != .remote }
         guard let h = base.host?.lowercased() else { return false }
         if h == "localhost" || h.hasSuffix(".local") { return true }
         let p = h.split(separator: ".").compactMap { Int($0) }

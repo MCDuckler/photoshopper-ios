@@ -26,11 +26,15 @@ struct Photoshopper3000App: App {
             RootView()
                 .environmentObject(model)
                 .tint(Theme.red)
+                .onOpenURL { url in
+                    // p3k://remote?url=…&token=… (from `p3k-gate device add NAME --qr`, or a link)
+                    Task { _ = await model.connect(qr: url.absoluteString) }
+                }
         }
         .onChange(of: phase) { _, new in
             switch new {
             case .active:
-                Task { await model.syncIfDue(reason: "open") }
+                Task { await model.probe(); await model.syncIfDue(reason: "open") }
                 Task { await model.checkForUpdate() }
                 Task { await Outbox.shared.flush() }
             case .background:

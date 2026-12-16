@@ -8,6 +8,12 @@ final class AppModel: ObservableObject {
 
     @Published var serverURL: String = Settings.serverURL
     @Published var token: String = Settings.token
+    /// The gate (`https://…`) for when the home server isn't on this network, and its device token.
+    @Published var remoteURL: String = Settings.remoteURL
+    @Published var remoteToken: String = Keychain.get("remoteToken") ?? ""
+    @Published private(set) var route: RouteKind = .offline
+    /// The gate said no to the device token: stop retrying, ask for a new one.
+    @Published var remoteRefused = false
     @Published var connected: Bool = false
     @Published var serverName: String = ""
     @Published var discovered: [DiscoveredServer] = []
@@ -52,10 +58,122 @@ final class AppModel: ObservableObject {
     }
 
     private var discovery: Discovery?
+    private var pathWatch: PathWatch?
+    private var probing: Task<RouteKind, Never>?
+    private var lastTrouble = Date.distantPast
 
-    var api: API? {
-        guard let url = URL(string: serverURL), !serverURL.isEmpty else { return nil }
-        return API(base: url, token: token.isEmpty ? nil : token)
+    var configured: Bool { !serverURL.isEmpty || !remoteURL.isEmpty }
+
+    /// Follows the live route (home or remote) per request; nil until a server is set up.
+    var api: API? { configured ? API.live : nil }
+
+    private var homeAPI: API? {
+        guard !serverURL.isEmpty, let u = URL(string: serverURL) else { return nil }
+        return API(base: u, token: token.isEmpty ? nil : token)
+    }
+
+    private var remoteAPI: API? {
+        guard !remoteURL.isEmpty, let u = URL(string: remoteURL), !remoteToken.isEmpty else { return nil }
+        return API(base: u, token: remoteToken)
+    }
+
+    /// Home first (quick: it's on this network or it isn't), then the gate. Coalesces callers.
+    @discardableResult
+    func probe() async -> RouteKind {
+        if let probing { return await probing.value }
+        let t = Task { @MainActor () -> RouteKind in
+            var kind = RouteKind.offline
+            if let home = homeAPI, let h = try? await home.health(timeout: 1.5) {
+                kind = .home
+                serverName = h.service
+            } else if let remote = remoteAPI {
+                do {
+                    let h = try await remote.health(timeout: 8)
+                    kind = .remote
+                    serverName = h.service
+                    remoteRefused = false
+                } catch APIError.gate {
+                    remoteRefused = true
+                } catch {}
+            }
+            apply(kind)
+            return kind
+        }
+        probing = t
+        let k = await t.value
+        probing = nil
+        return k
+    }
+
+    private func apply(_ kind: RouteKind) {
+        let was = route
+        switch kind {
+        case .home: Route.shared.set(homeAPI?.base, token: token.isEmpty ? nil : token, kind: .home)
+        case .remote: Route.shared.set(remoteAPI?.base, token: remoteToken, kind: .remote)
+        case .offline:
+            // keep pointing somewhere so requests fail normally (and trigger the next probe)
+            if let h = homeAPI { Route.shared.set(h.base, token: token.isEmpty ? nil : token, kind: .offline) }
+            else if let r = remoteAPI { Route.shared.set(r.base, token: remoteToken, kind: .offline) }
+            else { Route.shared.set(nil, token: nil, kind: .offline) }
+        }
+        route = kind
+        connected = kind != .offline
+        if was != kind, kind != .offline { append(.info, "Route: \(kind.label)") }
+        if was == .offline, kind != .offline { Task { await Outbox.shared.flush() } }
+    }
+
+    /// A request on the live route failed at the network level: re-probe, at most every 5 s.
+    func networkTrouble() {
+        guard Date().timeIntervalSince(lastTrouble) > 5 else { return }
+        lastTrouble = Date()
+        Task { await probe() }
+    }
+
+    func gateRefused() {
+        guard !remoteRefused else { return }
+        remoteRefused = true
+        append(.error, "Remote: device token refused")
+        Task { await probe() }
+    }
+
+    /// Watch for network changes; call once at launch.
+    func startRouting() {
+        apply(.offline)
+        pathWatch = PathWatch { Task { @MainActor in await AppModel.shared.probe() } }
+        Task { await probe() }
+    }
+
+    func setRemote(url: String, token: String) async -> Bool {
+        var u = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !u.isEmpty, !u.hasPrefix("http") { u = "https://" + u }
+        while u.hasSuffix("/") { u.removeLast() }
+        let t = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let base = URL(string: u), !u.isEmpty, !t.isEmpty else { return false }
+        do {
+            _ = try await API(base: base, token: t).health(timeout: 10)
+        } catch APIError.gate {
+            append(.error, "Remote \(u): token refused")
+            return false
+        } catch {
+            append(.error, "Remote \(u): \(error.localizedDescription)")
+            return false
+        }
+        remoteURL = u
+        remoteToken = t
+        remoteRefused = false
+        Settings.remoteURL = u
+        Keychain.set("remoteToken", t)
+        append(.info, "Remote set: \(u)")
+        await probe()
+        return true
+    }
+
+    func forgetRemote() {
+        remoteURL = ""
+        remoteToken = ""
+        Settings.remoteURL = ""
+        Keychain.set("remoteToken", nil)
+        Task { await probe() }
     }
 
     func startDiscovery() {
@@ -73,14 +191,14 @@ final class AppModel: ObservableObject {
         while u.hasSuffix("/") { u.removeLast() }
         serverURL = u
         if let token { self.token = token }
-        guard let api else { return false }
+        guard let api = homeAPI else { return false }
         do {
             let h = try await api.health()
-            connected = true
             serverName = h.service
             Settings.serverURL = u
             Settings.token = self.token
             append(.info, "Connected to \(u)")
+            apply(.home)
             return true
         } catch {
             connected = false
@@ -92,7 +210,11 @@ final class AppModel: ObservableObject {
     /// `photoedit://pair?url=…&token=…` or a plain server URL, as the QR shows it.
     func connect(qr: String) async -> Bool {
         guard let comps = URLComponents(string: qr) else { return false }
-        let q = Dictionary(uniqueKeysWithValues: (comps.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        let q = Dictionary((comps.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
+        // `p3k://remote?url=…&token=…` from `p3k-gate device add NAME --qr`
+        if comps.scheme == "p3k", comps.host == "remote" {
+            return await setRemote(url: q["url"] ?? "", token: q["token"] ?? "")
+        }
         if let url = q["url"], !url.isEmpty { return await connect(url: url, token: q["token"]) }
         if let scheme = comps.scheme, scheme.hasPrefix("http"), let host = comps.host {
             let port = comps.port.map { ":\($0)" } ?? ""
@@ -109,6 +231,7 @@ final class AppModel: ObservableObject {
 
     func sync(reason: String, deadline: Date? = nil) async {
         guard !running, let api else { return }
+        if route == .offline, await probe() == .offline { status = "Server not reachable"; return }
         running = true
         progress = 0
         defer { running = false }
@@ -177,10 +300,23 @@ enum Settings {
         get { d.string(forKey: "serverURL") ?? "" }
         set { d.set(newValue, forKey: "serverURL") }
     }
+    /// The LAN token, in the Keychain (moved from UserDefaults on first launch of 0.8).
     static var token: String {
-        get { d.string(forKey: "token") ?? "" }
-        set { d.set(newValue, forKey: "token") }
+        get {
+            if let t = Keychain.get("lanToken") { return t }
+            guard let old = d.string(forKey: "token"), !old.isEmpty else { return "" }
+            Keychain.set("lanToken", old)
+            d.removeObject(forKey: "token")
+            return old
+        }
+        set { Keychain.set("lanToken", newValue) }
     }
+
+    static var remoteURL: String {
+        get { d.string(forKey: "remoteURL") ?? "" }
+        set { d.set(newValue, forKey: "remoteURL") }
+    }
+
     static var lastSync: Date? {
         get { d.object(forKey: "lastSync") as? Date }
         set { d.set(newValue, forKey: "lastSync") }
