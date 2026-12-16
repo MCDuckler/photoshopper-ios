@@ -21,6 +21,7 @@ struct LibraryView: View {
     @State private var showImport = false
     @State private var confirmPublished: [String]?
     @State private var confirmDeleteNow = false
+    @State private var adjustingDates: [String]?
     @ObservedObject private var imports = ImportEngine.shared
     @ObservedObject private var cams = CameraBrowser.shared
     @ObservedObject private var films = FilmCatalog.shared
@@ -60,6 +61,9 @@ struct LibraryView: View {
                     Task { await trash(ids, force: true) }
                 }
             } message: { Text("\(confirmPublished?.count ?? 0) of them are online. They stay in the gallery's catalogue, but their files go to Recently Deleted.") }
+            .sheet(isPresented: Binding(get: { adjustingDates != nil }, set: { if !$0 { adjustingDates = nil } })) {
+                AdjustDateSheet(lib: lib, ids: adjustingDates ?? []) { finished($0) }.environmentObject(app)
+            }
             .confirmationDialog("Delete now?", isPresented: $confirmDeleteNow, titleVisibility: .visible) {
                 Button("Delete \(lib.selected.count) Now", role: .destructive) {
                     let ids = ordered(lib.selected)
@@ -383,6 +387,7 @@ struct LibraryView: View {
                     Label("Hide", systemImage: "eye.slash")
                 }
             }
+            Button { adjustingDates = ids } label: { Label("Adjust Date & Time…", systemImage: "calendar.badge.clock") }
             Button(role: .destructive) { Task { await trash(ids, force: false) } } label: { Label("Delete", systemImage: "trash") }
         }
     }
