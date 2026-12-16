@@ -321,19 +321,26 @@ Decisions taken (user: "start"; defaults from §6): server renders film (X1 not 
 16-bit base for all editing (user: LUT photos will move to film anyway, so re-render cost
 doesn't matter); cellular imports off by default; verified card clear included; F3 before F1.
 
-**Built (branch `f0-film`, CI compile pending at time of writing; never run on a device):**
+**Built (branch `f0-film`, CI green 2026-12-16 run 49846692112: build + fingerprint tests on
+Xcode 26, ipa artifact, not published; never run on a device):**
 - F0: recipe `film` + LUT paused semantics, film-print texture (server `/film_print`) with
-  print-side sliders live in Metal, `/base16` 16-bit input for non-film photos (fixes the
-  double-sharpened preview), straighten (shader + Crop dial; matches the server to 1e-4 px).
-- F3: import from card reader/camera (ImageCaptureCore) and Files; fingerprint + check;
-  staging with sha256 and copy-ahead budget; background chunk uploads with resume; verified
-  card clear (`/import/verify`); Library import button/ring/card banner; Settings.
+  print-side sliders live in Metal, `/base16` 16-bit input, straighten.
 - F1: Film panel (stock tiles via `/film_tile`, paper, sliders, filtration pad, format,
   diffusion), stock compare, batch film from Library, `/film/catalog`.
+- F3: import from card reader/camera (ImageCaptureCore) and Files; fingerprint + check;
+  staging with sha256 and copy-ahead budget; background chunk uploads with resume; verified
+  card clear (`/import/verify`); Show in Library; Settings.
+- 1.1: home/remote auto route (`Server/Route.swift`), Keychain tokens, `p3k://remote` link/QR
+  (`p3k-gate device add NAME --qr`), Home/Remote/Offline badge.
+- F2 (part): live SSE updates, favourite/hide/Recently Deleted (+ Face ID for Hidden), Info
+  sheet (caption/keywords), Adjust Date & Time, on-device search (text + facets + dates).
+- F4 (part): Denoise sheet (model, 1:1 loupe, amount, job progress), gallery changed/failed.
 
-Server (photo-edit `lumen-photos`): b5801f8 base16 + film_print, 4e46270 import/verify,
-4b4f8e2 film catalogue + tiles. Renderer (lumen-apps `photos`): d5d6556 `--print`,
-`--catalog` commit after it; installed to ~/.local/bin/p3k-film.
+Server (photo-edit `lumen-photos`, not pushed): b5801f8 base16 + film_print, 4e46270
+import/verify, 4b4f8e2 film catalogue + tiles, p3k-gate `--qr`. Renderer (lumen-apps
+`photos`, not pushed): `--print`, `--catalog`; installed to ~/.local/bin/p3k-film.
+The box's p3k-gate needs redeploying for `--qr`.
 
-**Not built yet:** F2 (sections/items/SSE library), F4, F5, F6, S3, S7, S8, Photos-library
-import source, remote/LAN dual endpoint (1.1), HEIC 10-bit for remote.
+**Not built yet:** sections timeline (Years/Months/Days), duplicates, bursts, video playback,
+compare 2–4 + editor split slider, F5 frames (S3), F6, Photos-library import source, HEIC
+10-bit for remote.
