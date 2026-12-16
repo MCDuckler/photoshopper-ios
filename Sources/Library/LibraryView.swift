@@ -20,6 +20,7 @@ struct LibraryView: View {
     @State private var showImport = false
     @ObservedObject private var imports = ImportEngine.shared
     @ObservedObject private var cams = CameraBrowser.shared
+    @ObservedObject private var films = FilmCatalog.shared
     private let gap: CGFloat = 6
 
     var body: some View {
@@ -48,6 +49,7 @@ struct LibraryView: View {
             }
             .sheet(item: $shareFiles) { b in ShareSheet(items: b.urls).ignoresSafeArea() }
             .sheet(isPresented: $showImport) { ImportHubView().environmentObject(app) }
+            .task { await films.load(app.api) }
             .safeAreaInset(edge: .top) {
                 if !cams.sources.isEmpty && !imports.active && !lib.selecting {
                     Button { showImport = true } label: {
@@ -240,6 +242,18 @@ struct LibraryView: View {
                     Menu {
                         ForEach(presets) { p in Button(p.name) { Task { await batch(mode: "preset", presetID: p.id, done: "\(p.name) applied") } } }
                     } label: { Label("Apply Preset", systemImage: "square.stack.3d.down.right") }
+                    Menu {
+                        ForEach(films.stocks) { s in
+                            Button(s.label) {
+                                Task { await batch(mode: "merge", recipe: .object(["film": .object(FilmSpec.fresh(stock: s.id))]),
+                                                   fields: ["film"], done: "Film: \(s.label)") }
+                            }
+                        }
+                        Divider()
+                        Button("Remove Film") {
+                            Task { await batch(mode: "merge", recipe: .object(["film": .null]), fields: ["film"], done: "Film removed") }
+                        }
+                    } label: { Label("Film", systemImage: "film") }
                     Button(role: .destructive) { confirmClear = true } label: { Label("Reset Edits", systemImage: "arrow.counterclockwise") }
                 } label: { Label("Edits", systemImage: "slider.horizontal.3") }
                 Spacer()

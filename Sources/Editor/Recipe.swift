@@ -213,7 +213,10 @@ struct SliderSpec {
     var taper: Double = 1
     var isInt = false
 
-    var def: Double { Recipe.defaults[key]?.double ?? 0 }
+    /// Default for fields that aren't top-level recipe numbers (the film's).
+    var defaultValue: Double?
+
+    var def: Double { defaultValue ?? Recipe.defaults[key]?.double ?? 0 }
 
     func value(at pos: Double) -> Double {
         let v: Double
@@ -320,25 +323,5 @@ enum Hex {
     static func string(_ r: Double, _ g: Double, _ b: Double) -> String {
         func c(_ x: Double) -> Int { Int((Swift.max(0, Swift.min(1, x)) * 255).rounded()) }
         return String(format: "#%02x%02x%02x", c(r), c(g), c(b))
-    }
-}
-
-/// Display names of the film stocks and papers (lumen-apps render/src/film STOCK_NAMES /
-/// PAPER_NAMES). Unknown ids show as they are. Replaced by the server catalogue (`/film/catalog`)
-/// once that exists.
-enum FilmNames {
-    static let stocks: [String: String] = [
-        "kodak_portra_160": "Portra 160", "kodak_portra_400": "Portra 400", "kodak_portra_800": "Portra 800",
-        "kodak_portra_800_push1": "Portra 800 +1", "kodak_portra_800_push2": "Portra 800 +2",
-        "kodak_ektar_100": "Ektar 100", "kodak_gold_200": "Gold 200", "kodak_ultramax_400": "UltraMax 400",
-        "kodak_verita_200d": "Verita 200D", "fujifilm_c200": "Fuji C200", "fujifilm_pro_400h": "Fuji Pro 400H",
-        "fujifilm_xtra_400": "Fuji Xtra 400", "ilford_hp5_plus": "HP5 Plus 400", "kodak_tri_x_400": "Tri-X 400",
-        "kodak_vision3_50d": "Vision3 50D", "kodak_vision3_250d": "Vision3 250D",
-        "kodak_vision3_200t": "Vision3 200T", "kodak_vision3_500t": "Vision3 500T",
-    ]
-
-    static func stock(_ id: String?) -> String {
-        guard let id else { return "Film" }
-        return stocks[id] ?? id
     }
 }

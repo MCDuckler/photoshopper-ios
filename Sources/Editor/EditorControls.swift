@@ -530,13 +530,14 @@ struct CropPanel: View {
 struct LooksPanel: View {
     @ObservedObject var m: EditorModel
     var wide = false
-    @State private var section = 0
+    @State private var section = 4
     @State private var group = "All"
 
     var body: some View {
         VStack(spacing: 8) {
             Picker("", selection: $section) {
-                Text("Looks").tag(0)
+                Text("Film").tag(4)
+                Text("LUTs").tag(0)
                 Text("Leaks").tag(1)
                 Text("Borders").tag(2)
                 Text("Date").tag(3)
@@ -544,6 +545,7 @@ struct LooksPanel: View {
             .pickerStyle(.segmented)
             .padding(.horizontal, 16)
             switch section {
+            case 4: FilmPanel(m: m, wide: wide)
             case 0: lutSection
             case 1: overlaySection(kind: "leaks", key: "light_leak", items: m.leaks)
             case 2: overlaySection(kind: "borders", key: "film_border", items: m.borders)

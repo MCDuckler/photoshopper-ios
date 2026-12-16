@@ -171,6 +171,7 @@ final class EditorModel: ObservableObject {
         leaks = await lk ?? []
         borders = await bd ?? []
         presets = await p ?? []
+        await FilmCatalog.shared.load(api)
     }
 
     func go(_ delta: Int) async {
@@ -290,12 +291,24 @@ final class EditorModel: ObservableObject {
         if var f = recipe.film {
             guard f["stock"]?.string != stock else { return }
             f["stock"] = .string(stock)
+            f["paper"] = .null   // a new stock prints on its own paper
             recipe.film = f
         } else {
             recipe.film = FilmSpec.fresh(stock: stock)
         }
         commit()
         Haptics.tick()
+    }
+
+    func setFilm(_ k: String, _ v: Double) {
+        guard recipe.filmNum(k) != v else { return }
+        recipe.setFilm(k, .number(v))
+        commit(history: false)
+    }
+
+    func setFilm(_ k: String, value: JSONValue) {
+        recipe.setFilm(k, value)
+        commit()
     }
 
     /// Take the film off; a paused LUT plays again.
