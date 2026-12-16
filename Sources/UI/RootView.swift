@@ -25,6 +25,7 @@ struct RootView: View {
         .task {
             model.startRouting()
             await model.probe()
+            LiveEvents.shared.start()
             await Outbox.shared.flush()
         }
         .onReceive(heartbeat) { _ in Task { await Outbox.shared.flush() } }

@@ -39,6 +39,7 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: dance.duckduck.p3k
             CFBundleURLSchemes: [p3k]
+        NSFaceIDUsageDescription: Hidden photos stay behind Face ID, like in Photos.
         NSCameraUsageDescription: Scan the pairing QR code shown by the Photoshopper server.
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true

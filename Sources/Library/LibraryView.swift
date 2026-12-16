@@ -1,5 +1,6 @@
 import SwiftUI
 import Photos
+import LocalAuthentication
 
 struct ShareBatch: Identifiable { let id = UUID(); let urls: [URL] }
 
@@ -18,6 +19,8 @@ struct LibraryView: View {
     @State private var shareFiles: ShareBatch?
     @State private var confirmClear = false
     @State private var showImport = false
+    @State private var confirmPublished: [String]?
+    @State private var confirmDeleteNow = false
     @ObservedObject private var imports = ImportEngine.shared
     @ObservedObject private var cams = CameraBrowser.shared
     @ObservedObject private var films = FilmCatalog.shared
@@ -49,6 +52,20 @@ struct LibraryView: View {
             }
             .sheet(item: $shareFiles) { b in ShareSheet(items: b.urls).ignoresSafeArea() }
             .sheet(isPresented: $showImport) { ImportHubView().environmentObject(app) }
+            .confirmationDialog("Some of these are in a published gallery",
+                                isPresented: Binding(get: { confirmPublished != nil }, set: { if !$0 { confirmPublished = nil } }),
+                                titleVisibility: .visible) {
+                Button("Delete Anyway", role: .destructive) {
+                    let ids = ordered(lib.selected)
+                    Task { await trash(ids, force: true) }
+                }
+            } message: { Text("\(confirmPublished?.count ?? 0) of them are online. They stay in the gallery's catalogue, but their files go to Recently Deleted.") }
+            .confirmationDialog("Delete now?", isPresented: $confirmDeleteNow, titleVisibility: .visible) {
+                Button("Delete \(lib.selected.count) Now", role: .destructive) {
+                    let ids = ordered(lib.selected)
+                    Task { if await lib.deleteNow(ids, api: app.api) { finished("\(ids.count) deleted") } }
+                }
+            } message: { Text("They leave the library. The files stay in the computer's trash until it's emptied.") }
             .task { await films.load(app.api) }
             .safeAreaInset(edge: .top) {
                 if !cams.sources.isEmpty && !imports.active && !lib.selecting {
@@ -256,6 +273,7 @@ struct LibraryView: View {
                     } label: { Label("Film", systemImage: "film") }
                     Button(role: .destructive) { confirmClear = true } label: { Label("Reset Edits", systemImage: "arrow.counterclockwise") }
                 } label: { Label("Edits", systemImage: "slider.horizontal.3") }
+                Menu { moreMenu } label: { Label("More", systemImage: "ellipsis.circle") }
                 Spacer()
             }
             .font(.custom("Helvetica Neue", size: 13).weight(.medium))
@@ -332,6 +350,47 @@ struct LibraryView: View {
         if share { if !urls.isEmpty { shareFiles = ShareBatch(urls: urls) } }
         else { flash("\(saved) saved to Photos"); UINotificationFeedbackGenerator().notificationOccurred(.success) }
         lib.endSelection()
+    }
+
+    @ViewBuilder private var moreMenu: some View {
+        let ids = ordered(lib.selected)
+        if lib.scope == .deleted {
+            Button { Task { if await lib.restore(ids, api: app.api) { finished("\(ids.count) restored") } } } label: {
+                Label("Restore", systemImage: "arrow.uturn.backward")
+            }
+            Button(role: .destructive) { confirmDeleteNow = true } label: { Label("Delete Now…", systemImage: "trash.slash") }
+        } else {
+            Button { Task { if await lib.setFlags(ids, favorite: true, api: app.api) { finished("\(ids.count) favourited") } } } label: {
+                Label("Favourite", systemImage: "heart")
+            }
+            Button { Task { if await lib.setFlags(ids, favorite: false, api: app.api) { finished("\(ids.count) unfavourited") } } } label: {
+                Label("Unfavourite", systemImage: "heart.slash")
+            }
+            if lib.scope == .hidden {
+                Button { Task { if await lib.setFlags(ids, hidden: false, api: app.api) { finished("\(ids.count) unhidden") } } } label: {
+                    Label("Unhide", systemImage: "eye")
+                }
+            } else {
+                Button { Task { if await lib.setFlags(ids, hidden: true, api: app.api) { finished("\(ids.count) hidden") } } } label: {
+                    Label("Hide", systemImage: "eye.slash")
+                }
+            }
+            Button(role: .destructive) { Task { await trash(ids, force: false) } } label: { Label("Delete", systemImage: "trash") }
+        }
+    }
+
+    private func finished(_ msg: String) {
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        flash(msg)
+        lib.endSelection()
+    }
+
+    private func trash(_ ids: [String], force: Bool) async {
+        switch await lib.trash(ids, force: force, api: app.api) {
+        case .done: finished("\(ids.count) moved to Recently Deleted")
+        case .published(let p): confirmPublished = p.isEmpty ? ids : p
+        case .failed: flash(lib.error ?? "Delete failed")
+        }
     }
 
     private func batchPaste() async {
@@ -437,6 +496,7 @@ struct ScopeSheet: View {
                 Section {
                     row("All photos", count: nil, on: scope == .all) { scope = .all }
                     row("On the phone", count: phoneCount, on: scope == .phone, icon: "iphone") { scope = .phone }
+                    row("Favourites", count: nil, on: scope == .favorites, icon: "heart.fill") { scope = .favorites }
                     NavigationLink { GalleriesView().environmentObject(AppModel.shared) } label: {
                         Label("Galleries", systemImage: "globe").foregroundStyle(.primary)
                     }
@@ -456,6 +516,19 @@ struct ScopeSheet: View {
                         Spacer()
                         Button { newName = ""; naming = true } label: { Image(systemName: "plus") }.accessibilityLabel("New album")
                     }
+                }
+                Section("Utilities") {
+                    Button {
+                        Task { if await Unlock.hidden() { scope = .hidden; done() } }
+                    } label: {
+                        HStack {
+                            Image(systemName: "eye.slash").foregroundStyle(Theme.red).font(.system(size: 12))
+                            Text("Hidden").foregroundStyle(scope == .hidden ? Theme.red : .primary)
+                            Spacer()
+                            Image(systemName: "faceid").foregroundStyle(.secondary).font(.system(size: 12))
+                        }
+                    }
+                    row("Recently Deleted", count: nil, on: scope == .deleted, icon: "trash") { scope = .deleted }
                 }
                 if !folders.isEmpty {
                     Section("Folders") {

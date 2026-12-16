@@ -12,6 +12,7 @@ struct PhotoViewer: View {
     @State private var busy = false
     @State private var albumFor: PickerTarget?
     @State private var editing: EditorTarget?
+    @State private var info: PickerTarget?
 
     private var item: PhotoItem? { lib.items.indices.contains(index) ? lib.items[index] : nil }
 
@@ -39,11 +40,16 @@ struct PhotoViewer: View {
                 }
                 .onAppear { prefetch() }
                 .onChange(of: index) { _, _ in prefetch() }
+                .sheet(item: $info) { t in PhotoInfoSheet(lib: lib, id: t.id).environmentObject(app) }
                 .sheet(item: $albumFor) { t in AlbumPicker(photoIDs: [t.id]) { flash($0) }.environmentObject(app) }
                 .fullScreenCover(item: $editing) { t in
                     if let api = app.api { EditorView(api: api, items: t.items, index: t.index).environmentObject(app) }
                 }
             }
+        }
+        // the photo left this list (hidden, deleted, here or elsewhere): next one, or close
+        .onChange(of: lib.items.count) { _, n in
+            if n == 0 { dismiss() } else if index >= n { index = n - 1 }
         }
     }
 
@@ -58,8 +64,26 @@ struct PhotoViewer: View {
             Button { editing = EditorTarget(items: lib.items, index: index) } label: { Image(systemName: "slider.horizontal.3") }
                 .accessibilityLabel("Edit")
                 .padding(.trailing, 14)
-            Button { albumFor = PickerTarget(id: p.id) } label: { Image(systemName: "rectangle.stack.badge.plus") }
-                .accessibilityLabel("Albums")
+            Button { Task { await favorite(p) } } label: {
+                Image(systemName: p.isFavorite ? "heart.fill" : "heart").foregroundStyle(p.isFavorite ? Theme.red : .primary)
+            }
+            .accessibilityLabel(p.isFavorite ? "Unfavourite" : "Favourite")
+            .padding(.trailing, 14)
+            Menu {
+                Button { info = PickerTarget(id: p.id) } label: { Label("Info", systemImage: "info.circle") }
+                Button { albumFor = PickerTarget(id: p.id) } label: { Label("Add to Album…", systemImage: "rectangle.stack.badge.plus") }
+                if lib.scope == .deleted {
+                    Button { Task { if await lib.restore([p.id], api: app.api) { flash("Restored") } } } label: {
+                        Label("Restore", systemImage: "arrow.uturn.backward")
+                    }
+                } else {
+                    Button { Task { if await lib.setFlags([p.id], hidden: !(p.hidden ?? false), api: app.api) { flash(p.hidden == true ? "Unhidden" : "Hidden") } } } label: {
+                        Label(p.hidden == true ? "Unhide" : "Hide", systemImage: p.hidden == true ? "eye" : "eye.slash")
+                    }
+                    Button(role: .destructive) { Task { await trash(p) } } label: { Label("Delete", systemImage: "trash") }
+                }
+            } label: { Image(systemName: "ellipsis.circle") }
+                .accessibilityLabel("More")
                 .padding(.trailing, 14)
             Button("Close") { dismiss() }.font(.custom("Helvetica Neue", size: 13).weight(.medium))
         }
@@ -111,6 +135,19 @@ struct PhotoViewer: View {
         guard let api = app.api else { return }
         for j in [index + 1, index - 1, index + 2] where lib.items.indices.contains(j) {
             ImageLoader.shared.prefetch(api.preview(lib.items[j]))
+        }
+    }
+
+    private func favorite(_ p: PhotoItem) async {
+        UISelectionFeedbackGenerator().selectionChanged()
+        _ = await lib.setFlags([p.id], favorite: !p.isFavorite, api: app.api)
+    }
+
+    private func trash(_ p: PhotoItem) async {
+        switch await lib.trash([p.id], api: app.api) {
+        case .done: flash("Moved to Recently Deleted")
+        case .published: flash("In a published gallery: delete it from the Library selection to confirm")
+        case .failed: flash(lib.error ?? "Delete failed")
         }
     }
 

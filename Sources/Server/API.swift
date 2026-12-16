@@ -152,6 +152,21 @@ struct PhotoItem: Decodable, Identifiable, Hashable {
     var has_edit: Bool
     var edited_at: Double?
     let camera: String?
+    // Lumen-era fields (older servers leave them out)
+    var favorite: Bool?
+    var hidden: Bool?
+    var deleted_at: Double?
+    /// The saved edit's film stock, if any.
+    var film: String?
+    let lens: String?
+    let focal_mm: Double?
+    let fnumber: Double?
+    let exposure: String?
+    let iso: Int?
+    var caption: String?
+    var keywords: [String]?
+
+    var isFavorite: Bool { favorite ?? false }
 
     var aspect: CGFloat {
         guard let w, let h, w > 0, h > 0 else { return 1.5 }

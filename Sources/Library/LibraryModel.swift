@@ -2,7 +2,7 @@ import SwiftUI
 import Combine
 
 enum Scope: Hashable {
-    case all, phone
+    case all, phone, favorites, hidden, deleted
     case album(Int, String)
     case folder(String)
 
@@ -10,6 +10,9 @@ enum Scope: Hashable {
         switch self {
         case .all: return ""
         case .phone: return "phone=true"
+        case .favorites: return "kinds=raw&favorite=only"
+        case .hidden: return "kinds=raw&hidden=only"
+        case .deleted: return "kinds=raw&deleted=only"
         case .album(let id, _): return "album_id=\(id)"
         case .folder(let p): return "folder=" + (p.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? p)
         }
@@ -18,6 +21,9 @@ enum Scope: Hashable {
         switch self {
         case .all: return "All photos"
         case .phone: return "On the phone"
+        case .favorites: return "Favourites"
+        case .hidden: return "Hidden"
+        case .deleted: return "Recently Deleted"
         case .album(_, let n): return n
         case .folder(let p): return p.isEmpty ? "Pictures" : (p.split(separator: "/").last.map(String.init) ?? p)
         }
@@ -71,6 +77,90 @@ final class LibraryModel: ObservableObject {
 
     init() {
         Outbox.shared.changes.sink { [weak self] c in self?.apply(c) }.store(in: &bag)
+        LiveEvents.shared.batches.sink { [weak self] b in Task { await self?.live(b) } }.store(in: &bag)
+    }
+
+    /// Does `p` belong in the current scope (after a flag / trash change)?
+    private func fits(_ p: PhotoItem) -> Bool {
+        let deleted = p.deleted_at != nil, hidden = p.hidden ?? false
+        switch scope {
+        case .deleted: return deleted
+        case .hidden: return hidden && !deleted
+        case .favorites: return p.isFavorite && !hidden && !deleted
+        default: return !hidden && !deleted
+        }
+    }
+
+    /// Changes from other devices / the computer, via the server's live feed.
+    private func live(_ b: LiveBatch) async {
+        guard let api = AppModel.shared.api else { return }
+        if case .album(let id, _) = scope, b.albums.contains(id) { await reload(api); return }
+        if b.reload { await reload(api); return }
+        let mine = b.ids.filter { id in items.contains { $0.id == id } }
+        guard !mine.isEmpty, let fresh = try? await api.items(Array(mine)) else {
+            // flags on photos not in this list can bring them into Favourites / Hidden / Deleted
+            if !b.ids.isEmpty, [Scope.favorites, .hidden, .deleted].contains(scope) { await reload(api) }
+            return
+        }
+        patch(fresh)
+    }
+
+    /// Replace these items in place; drop the ones that no longer belong here.
+    func patch(_ fresh: [PhotoItem]) {
+        let byID = Dictionary(fresh.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        items = items.compactMap { old in
+            guard let n = byID[old.id] else { return old }
+            return fits(n) ? n : nil
+        }
+        layoutKey = ""
+    }
+
+    /// Optimistic local flag change, then the server; reverts on failure.
+    func setFlags(_ ids: [String], favorite: Bool? = nil, hidden: Bool? = nil, api: API?) async -> Bool {
+        guard let api, !ids.isEmpty else { return false }
+        let before = items
+        let set = Set(ids)
+        patch(items.filter { set.contains($0.id) }.map { var p = $0; if let favorite { p.favorite = favorite }; if let hidden { p.hidden = hidden }; return p })
+        do { try await api.setFlags(ids, favorite: favorite, hidden: hidden); return true }
+        catch { items = before; layoutKey = ""; self.error = error.localizedDescription; return false }
+    }
+
+    enum TrashOutcome { case done, published([String]), failed }
+
+    func trash(_ ids: [String], force: Bool = false, api: API?) async -> TrashOutcome {
+        guard let api, !ids.isEmpty else { return .failed }
+        do {
+            try await api.trash(ids, force: force)
+            let set = Set(ids)
+            patch(items.filter { set.contains($0.id) }.map { var p = $0; p.deleted_at = Date().timeIntervalSince1970; return p })
+            selected.subtract(ids)
+            return .done
+        } catch let r as TrashRefused {
+            return .published(r.published)
+        } catch { self.error = error.localizedDescription; return .failed }
+    }
+
+    func restore(_ ids: [String], api: API?) async -> Bool {
+        guard let api, !ids.isEmpty else { return false }
+        do {
+            try await api.restore(ids)
+            let set = Set(ids)
+            patch(items.filter { set.contains($0.id) }.map { var p = $0; p.deleted_at = nil; return p })
+            selected.subtract(ids)
+            return true
+        } catch { self.error = error.localizedDescription; return false }
+    }
+
+    func deleteNow(_ ids: [String], api: API?) async -> Bool {
+        guard let api, !ids.isEmpty else { return false }
+        do {
+            try await api.deleteNow(ids)
+            let set = Set(ids)
+            items.removeAll { set.contains($0.id) }
+            selected.subtract(ids)
+            layoutKey = ""
+            return true
+        } catch { self.error = error.localizedDescription; return false }
     }
 
     private func apply(_ c: LocalChange) {
