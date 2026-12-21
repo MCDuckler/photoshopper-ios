@@ -1,8 +1,8 @@
 {
-  "version": "0.9.1",
-  "build": "202612211404",
-  "bytes": 2888512,
-  "built": "2026-12-21T14:08:54Z",
-  "url": "https://github.com/MCDuckler/photoshopper-ios/releases/download/ios-0.9.1-202612211404/dance.duckduck.p3k.ipa",
-  "notes": "0.9.1: updates install through SideStore again; Albums from Frames asks first"
+  "version": "0.9.2",
+  "build": "202612211454",
+  "bytes": 2888452,
+  "built": "2026-12-21T14:59:59Z",
+  "url": "https://github.com/MCDuckler/photoshopper-ios/releases/download/ios-0.9.2-202612211454/dance.duckduck.p3k.ipa",
+  "notes": "0.9.2: Galleries no longer claims publishing isn't set up"
 }
