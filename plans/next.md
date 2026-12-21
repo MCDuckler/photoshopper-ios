@@ -347,7 +347,7 @@ compare 2–4 + editor split slider, F5 frames (S3), F6, Photos-library import s
 
 ---
 
-## Boards (2026-12-21, not compiled for iOS yet)
+## Boards (v0.9.0, 2026-12-21)
 
 The same boards as Lumen Photos (`/api/boards` on P3K, server branch `lumen-photos`), native
 for touch. `Sources/Boards/`:
@@ -365,5 +365,5 @@ for touch. `Sources/Boards/`:
 - Not in it: rotating or cropping on the board, drawing with Pencil pressure.
 
 Checked on Linux with the Swift 6.1 toolchain: model tests, type check against UIKit/SwiftUI
-stand-ins, and the session/outbox code run against a scratch server. **Still to do:** the CI
-build, then touch, keyboard and performance on a device.
+stand-ins, and the session/outbox code run against a scratch server. CI green. **Still to do:**
+touch, keyboard and performance on a device.
