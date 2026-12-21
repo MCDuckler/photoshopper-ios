@@ -45,6 +45,16 @@ enum BoardPalette {
 /// An item before or after a change (nil = not there).
 struct BoardState: Codable { let id: String; let item: BoardItem? }
 
+/// An album a frame would make (`album` nil) or add to, with the photos it doesn't have yet.
+struct FrameAlbum: Identifiable {
+    let title: String
+    let album: Album?
+    let photos: [String]
+    var id: String { title }
+}
+
+struct FrameAlbums: Identifiable { let id = UUID(); let jobs: [FrameAlbum] }
+
 /// The open board: its items and photos, the selection, undo, and every action on them.
 /// Changes show at once, go to `BoardOutbox`, and other devices' changes fold in live.
 @MainActor
@@ -668,30 +678,46 @@ final class BoardSession: ObservableObject {
         AlbumStore.shared.setOrder(album, o.order_mode)
     }
 
-    /// Every titled frame (or the selected ones) becomes or joins an album of that name.
-    func framesToAlbums() async {
-        guard let api else { return }
-        let chosen = selected.filter { $0.kind == .frame }
-        let order = items.readingOrder()
-        var jobs: [(title: String, photos: [String])] = []
-        for f in chosen.isEmpty ? items.all.filter({ $0.kind == .frame }) : chosen {
-            let t = f.text.trimmingCharacters(in: .whitespaces)
-            let inside = items.withChildren([f.id])
-            let ids = order.filter { inside.contains($0) }.compactMap { items[$0]?.photo_id }
-            if !t.isEmpty, !ids.isEmpty { jobs.append((t, ids)) }
-        }
-        guard !jobs.isEmpty else { toast = "Name a frame with photos in it first"; return }
-        working = "Making albums…"
+    /// What making albums from the titled frames (or the selected ones) would do. Nothing
+    /// happens yet: a frame named like an existing album adds to it, so this is shown first.
+    func planFrameAlbums() async -> FrameAlbums? {
+        guard let api else { return nil }
+        let chosen = Set(selected.filter { $0.kind == .frame }.map(\.id))
+        let frames = items.titledFrames(chosen.isEmpty ? nil : chosen)
+        guard !frames.isEmpty else { toast = "Name a frame with photos in it first"; return nil }
+        working = "Looking at the albums…"
         defer { working = nil }
         do {
-            await AlbumStore.shared.load(api)
+            let albums = try await api.albums()
+            var jobs: [FrameAlbum] = []
+            for f in frames {
+                guard let a = albums.first(where: { $0.name.lowercased() == f.title.lowercased() }) else {
+                    jobs.append(FrameAlbum(title: f.title, album: nil, photos: f.photos))
+                    continue
+                }
+                let have = Set(try await api.albumOrder(a.id).members)
+                jobs.append(FrameAlbum(title: f.title, album: a, photos: f.photos.filter { !have.contains($0) }))
+            }
+            if jobs.allSatisfy(\.photos.isEmpty) { toast = "The albums already have every photo in these frames"; return nil }
+            return FrameAlbums(jobs: jobs)
+        } catch {
+            toast = error.localizedDescription
+            return nil
+        }
+    }
+
+    func makeFrameAlbums(_ plan: FrameAlbums) async {
+        working = "Making albums…"
+        defer { working = nil }
+        let jobs = plan.jobs.filter { !$0.photos.isEmpty }
+        do {
             for j in jobs {
                 let a: Album
-                if let have = AlbumStore.shared.albums.first(where: { $0.name.lowercased() == j.title.lowercased() }) { a = have }
-                else { a = try await AlbumStore.shared.create(j.title, api: api) }
+                if let have = j.album { a = have } else { a = try await AlbumStore.shared.create(j.title, api: api) }
                 AlbumStore.shared.add(a, j.photos)
             }
-            toast = "\(jobs.count) album\(jobs.count == 1 ? "" : "s") from the frames"
+            let new = jobs.filter { $0.album == nil }.count, grown = jobs.count - new
+            toast = [new > 0 ? "\(new) new album\(new == 1 ? "" : "s")" : nil, grown > 0 ? "\(grown) added to" : nil].compactMap { $0 }.joined(separator: ", ")
             Haptics.success()
         } catch { toast = error.localizedDescription }
     }

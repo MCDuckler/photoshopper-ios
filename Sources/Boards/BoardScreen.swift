@@ -21,6 +21,7 @@ struct BoardScreen: View {
     @State private var confirmRemove = false
     @State private var share: ShareBatch?
     @State private var addToAlbum: AddTarget?
+    @State private var frameAlbums: FrameAlbums?
 
     struct AddTarget: Identifiable { let id = UUID(); let photos: [String] }
 
@@ -66,6 +67,7 @@ struct BoardScreen: View {
                 PhotoViewer(lib: viewerLib, index: t.id) { s.toast = $0 }.environmentObject(app)
             }
             .sheet(isPresented: $contents) { BoardContents(s: s) }
+            .sheet(item: $frameAlbums) { p in FrameAlbumsSheet(plan: p) { Task { await s.makeFrameAlbums(p) } } }
             .sheet(item: $share) { b in ShareSheet(items: b.urls).ignoresSafeArea() }
             .sheet(isPresented: $pickSource) { TraySourceSheet { id in Task { await s.setTraySource(id); setTray(true) } } }
             .sheet(item: $addToAlbum) { t in AlbumPicker(photoIDs: t.photos) { s.toast = $0 }.environmentObject(app) }
@@ -180,7 +182,7 @@ struct BoardScreen: View {
         }
         if s.albumID != nil { albumMenu }
         Section {
-            Button { Task { await s.framesToAlbums() } } label: { Label("Albums from Frames", systemImage: "rectangle.stack.badge.plus") }
+            Button { Task { frameAlbums = await s.planFrameAlbums() } } label: { Label("Albums from Frames…", systemImage: "rectangle.stack.badge.plus") }
             Menu {
                 Button("Picture (PNG)") { export("png") }
                 Button("Picture (JPEG)") { export("jpg") }
@@ -501,6 +503,44 @@ struct BoardContents: View {
         }
         .padding(.leading, it.parent != nil && query.isEmpty ? 18 : 0)
         .contentShape(Rectangle())
+    }
+}
+
+/// What the frames would become, before it happens.
+struct FrameAlbumsSheet: View {
+    let plan: FrameAlbums
+    let make: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                let new = plan.jobs.filter { $0.album == nil }, old = plan.jobs.filter { $0.album != nil }
+                if !new.isEmpty { Section("New albums") { ForEach(new) { row($0) } } }
+                if !old.isEmpty { Section("Added to albums that exist") { ForEach(old) { row($0) } } }
+            }
+            .navigationTitle("Albums from Frames")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .topBarTrailing) { Button("Make Albums") { make(); dismiss() } }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func row(_ j: FrameAlbum) -> some View {
+        let n = j.photos.count
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                Text(j.album?.name ?? j.title).lineLimit(1)
+                Spacer()
+                Text(n == 0 ? "has them all" : "\(j.album == nil ? "" : "+")\(n)").foregroundStyle(.secondary)
+            }
+            if (j.album?.published ?? 0) > 0, n > 0 {
+                Text("Published: its online gallery gets them too").font(.custom("Helvetica Neue", size: 12)).foregroundStyle(Theme.red)
+            }
+        }
     }
 }
 

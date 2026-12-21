@@ -39,6 +39,20 @@ final class BoardModelTests: XCTestCase {
         XCTAssertEqual(BoardItems([f]).readingOrder(), ["f"])
     }
 
+    func testFramesOfOneNameMakeOneAlbum() {
+        var f = frame("f", 0, 0, 400, 400), g = frame("g", 0, 500, 400, 400), e = frame("e", 0, 1500, 90, 90)
+        f.text = "Best"
+        g.text = " best "
+        e.text = "Empty"
+        var again = photo("a2", 100, 510, 50, 50, parent: "g")
+        again.photo_id = "pa"
+        let m = BoardItems([f, g, e, frame("n", 0, 1000, 400, 400), again, photo("a", 10, 10, 50, 50, parent: "f"),
+                            photo("b", 10, 510, 50, 50, parent: "g"), photo("c", 10, 1010, 50, 50, parent: "n")])
+        XCTAssertEqual(m.titledFrames().map(\.title), ["Best"])
+        XCTAssertEqual(m.titledFrames().first?.photos, ["pa", "pb"])
+        XCTAssertEqual(m.titledFrames(["f"]).first?.photos, ["pa"])
+    }
+
     func testHitFramesByTitleOrEdge() {
         let m = BoardItems([frame("f", 0, 0, 400, 400), photo("p", 50, 50, 100, 100, z: 1)])
         func hit(_ x: CGFloat, _ y: CGFloat) -> String? { m.hit(CGPoint(x: x, y: y), edge: 4, titleH: 20)?.id }

@@ -349,6 +349,24 @@ struct BoardItems {
         return out
     }
 
+    /// Frames with a title and photos (deep, in reading order, each once), only `ids` if given.
+    /// Frames of the same name count as one.
+    func titledFrames(_ ids: Set<String>? = nil) -> [(title: String, photos: [String])] {
+        let order = readingOrder()
+        var out: [(title: String, photos: [String])] = []
+        for id in order {
+            guard ids?.contains(id) ?? true, let f = self[id], f.kind == .frame else { continue }
+            let title = f.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let inside = withChildren([id])
+            let photos = order.filter { inside.contains($0) }.compactMap { self[$0]?.photo_id }
+            if title.isEmpty || photos.isEmpty { continue }
+            let at = out.firstIndex { $0.title.lowercased() == title.lowercased() } ?? out.count
+            if at == out.count { out.append((title, [])) }
+            for p in photos where !out[at].photos.contains(p) { out[at].photos.append(p) }
+        }
+        return out
+    }
+
     private static func rows(_ items: [BoardItem]) -> [[BoardItem]] {
         var rows: [(top: CGFloat, bottom: CGFloat, items: [BoardItem])] = []
         for it in items.sorted(by: { $0.y != $1.y ? $0.y < $1.y : $0.x < $1.x }) {
