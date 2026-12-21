@@ -56,10 +56,11 @@ extension API {
         return try JSONDecoder().decode(S.self, from: d).jobs ?? []
     }
 
-    func publishConfigured() async -> Bool {
-        guard let r = try? await send(request("/api/publish/status")) else { return false }
+    /// nil when the server couldn't be asked (offline, cancelled): that says nothing about R2.
+    func publishConfigured() async -> Bool? {
+        guard let r = try? await send(request("/api/publish/status")) else { return nil }
         struct S: Decodable { let configured: Bool? }
-        return (try? JSONDecoder().decode(S.self, from: r.0))?.configured ?? false
+        return (try? JSONDecoder().decode(S.self, from: r.0))?.configured
     }
 
     func publish(albumID: Int, title: String, fullRes: Bool, autoSync: Bool) async throws -> GalleryTarget {
@@ -144,7 +145,9 @@ struct GalleriesView: View {
                     .disabled(!configured)
             }
         }
-        .refreshable { await load() }
+        // Its own task: SwiftUI cancels a refresh's task when the list redraws mid-way,
+        // which cancelled these requests and left half-loaded state behind.
+        .refreshable { await Task { await load() }.value }
         .task {
             await load()
             if let a = publishAlbum, !autoOpened { autoOpened = true; publishing = a }
@@ -238,7 +241,7 @@ struct GalleriesView: View {
         guard let api = app.api else { return }
         loading = true
         defer { loading = false }
-        configured = await api.publishConfigured()
+        if let c = await api.publishConfigured() { configured = c }
         do {
             targets = try await api.galleries()
             error = nil
