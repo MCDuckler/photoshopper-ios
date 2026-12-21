@@ -5,7 +5,7 @@ SideStore needs a top-level `downloadURL` (and version/size) on the app even whe
 `versions[]` is present; AltStore uses `versions[]`. Both are filled, and older
 versions are kept by reading the currently published source.
 """
-import argparse, datetime, json, urllib.request
+import argparse, datetime, json, plistlib, urllib.request
 
 REPO = "MCDuckler/photoshopper-ios"
 PAGES = "https://mcduckler.github.io/photoshopper-ios"
@@ -16,8 +16,14 @@ ap.add_argument("--build", required=True)
 ap.add_argument("--url", required=True)
 ap.add_argument("--size", type=int, required=True)
 ap.add_argument("--sha256", required=True)
+ap.add_argument("--app", required=True, help="the built .app: its privacy strings are what the source declares")
 ap.add_argument("--out", required=True)
 a = ap.parse_args()
+
+# Declared straight from the app, so the source can't miss a permission (SideStore refuses
+# apps that ask for more than a v2 source declares).
+with open(f"{a.app}/Info.plist", "rb") as f:
+    privacy = {k: v for k, v in sorted(plistlib.load(f).items()) if k.endswith("UsageDescription")}
 
 old_versions = []
 try:
@@ -66,11 +72,7 @@ source = {
         "versions": versions,
         "appPermissions": {
             "entitlements": [],
-            "privacy": {
-                "NSPhotoLibraryUsageDescription": "Puts your rendered photos into a Photos album and replaces them when you re-edit.",
-                "NSLocalNetworkUsageDescription": "Finds your Photoshopper server on the local network.",
-                "NSCameraUsageDescription": "Scans the server's pairing QR code.",
-            },
+            "privacy": privacy,
         },
         "screenshots": [],
     }],

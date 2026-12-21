@@ -87,17 +87,19 @@ jobs:
 
       - name: Wrap as ipa
         run: |
-          # An ipa is a zip with the .app inside a folder called Payload.
+          # An ipa is a zip with the .app inside a folder called Payload. It is named after the
+          # bundle ID on purpose: for sidestore://install links SideStore takes the file name as
+          # the ID to expect, and refuses the app ("does not match the source") if it differs.
           mkdir -p out/Payload
           cp -R build/Build/Products/Release-iphoneos/Photoshopper3000.app out/Payload/
-          cd out && zip -qry Photoshopper3000.ipa Payload && ls -lh Photoshopper3000.ipa
-          shasum -a 256 Photoshopper3000.ipa | cut -d' ' -f1 > sha256.txt
-          stat -f%z Photoshopper3000.ipa > size.txt
+          cd out && zip -qry dance.duckduck.p3k.ipa Payload && ls -lh dance.duckduck.p3k.ipa
+          shasum -a 256 dance.duckduck.p3k.ipa | cut -d' ' -f1 > sha256.txt
+          stat -f%z dance.duckduck.p3k.ipa > size.txt
 
       - uses: actions/upload-artifact@v4
         with:
           name: Photoshopper3000-ipa
-          path: out/Photoshopper3000.ipa
+          path: out/dance.duckduck.p3k.ipa
           retention-days: 30
 
       - name: Release
@@ -105,7 +107,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${{ steps.v.outputs.tag }}" out/Photoshopper3000.ipa \
+          gh release create "${{ steps.v.outputs.tag }}" out/dance.duckduck.p3k.ipa \
             --title "Photoshopper3000 ${{ steps.v.outputs.version }} (${{ steps.v.outputs.build }})" \
             --notes "Unsigned build of ${GITHUB_SHA::7}. Install through SideStore — add the source https://mcduckler.github.io/photoshopper-ios/apps.json"
 
@@ -114,10 +116,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${{ steps.v.outputs.tag }}/Photoshopper3000.ipa"
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${{ steps.v.outputs.tag }}/dance.duckduck.p3k.ipa"
           python3 source/make_source.py \
             --version "${{ steps.v.outputs.version }}" --build "${{ steps.v.outputs.build }}" \
             --url "$url" --size "$(cat out/size.txt)" --sha256 "$(cat out/sha256.txt)" \
+            --app out/Payload/Photoshopper3000.app \
             --out out/apps.json
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
