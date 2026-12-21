@@ -3,6 +3,7 @@ import SwiftUI
 struct RootView: View {
     @EnvironmentObject var model: AppModel
     @ObservedObject private var outbox = Outbox.shared
+    @ObservedObject private var boardOutbox = BoardOutbox.shared
     private let heartbeat = Timer.publish(every: 20, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -14,27 +15,31 @@ struct RootView: View {
                 if model.showUpdateBanner, let r = model.update { UpdateBanner(release: r) }
                 TabView(selection: $model.tab) {
                     LibraryView().tabItem { Label("Library", systemImage: "photo.on.rectangle") }.tag(AppTab.library)
+                    BoardsView().tabItem { Label("Boards", systemImage: "square.on.square.dashed") }.tag(AppTab.boards)
                     ReviewView().tabItem { Label("Review", systemImage: "rectangle.stack") }.tag(AppTab.review)
                     HomeView().tabItem { Label("Sync", systemImage: "arrow.triangle.2.circlepath") }.tag(AppTab.sync)
-                        .badge(outbox.pending)
+                        .badge(outbox.pending + boardOutbox.pending)
                     SettingsView().tabItem { Label("Settings", systemImage: "gearshape") }.tag(AppTab.settings)
                 }
                 }
             }
         }
+        .fullScreenCover(item: $model.board) { b in BoardScreen(b).environmentObject(model) }
         .task {
             model.startRouting()
             await model.probe()
             LiveEvents.shared.start()
             await Outbox.shared.flush()
+            await BoardOutbox.shared.flush()
         }
-        .onReceive(heartbeat) { _ in Task { await Outbox.shared.flush() } }
+        .onReceive(heartbeat) { _ in Task { await Outbox.shared.flush(); await BoardOutbox.shared.flush() } }
     }
 }
 
 struct HomeView: View {
     @EnvironmentObject var model: AppModel
     @ObservedObject private var outbox = Outbox.shared
+    @ObservedObject private var boardOutbox = BoardOutbox.shared
 
     var body: some View {
         NavigationStack {
@@ -87,6 +92,10 @@ struct HomeView: View {
                             if let e = outbox.lastError { Text(e).font(.custom("Helvetica Neue", size: 12)).foregroundStyle(Theme.red) }
                             Button("Send now") { Task { await Outbox.shared.flush() } }.font(.custom("Helvetica Neue", size: 13).weight(.medium))
                         }
+                    }
+
+                    if boardOutbox.pending > 0 {
+                        Theme.meta("\(boardOutbox.pending) board change\(boardOutbox.pending == 1 ? "" : "s") waiting for the server.")
                     }
 
                     NavigationLink { LogView() } label: {

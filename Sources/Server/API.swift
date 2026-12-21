@@ -142,7 +142,7 @@ enum ClientID {
 
 // MARK: - Browsing
 
-struct PhotoItem: Decodable, Identifiable, Hashable {
+struct PhotoItem: Codable, Identifiable, Hashable {
     let id: String
     let filename: String?
     let w: Int?
@@ -183,7 +183,14 @@ struct PhotoItem: Decodable, Identifiable, Hashable {
 }
 
 struct PhotoPage: Decodable { let next_cursor: String?; let items: [PhotoItem] }
-struct Album: Decodable, Identifiable, Hashable { let id: Int; let name: String; let count: Int; let published: Int? }
+struct Album: Decodable, Identifiable, Hashable {
+    let id: Int
+    let name: String
+    let count: Int
+    let published: Int?
+    /// "date", or "manual" for an order made by hand (on the album's board).
+    var order_mode: String? = nil
+}
 struct Folder: Decodable, Identifiable, Hashable { let path: String; let count: Int; var id: String { path } }
 private struct Items<T: Decodable>: Decodable { let items: [T] }
 private struct IDs: Decodable { let ids: [String]; let total: Int }

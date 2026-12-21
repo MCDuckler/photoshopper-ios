@@ -14,6 +14,7 @@ struct PhotoViewer: View {
     @State private var editing: EditorTarget?
     @State private var info: PickerTarget?
     @State private var denoise: PickerTarget?
+    @State private var boardFor: PickerTarget?
 
     private var item: PhotoItem? { lib.items.indices.contains(index) ? lib.items[index] : nil }
 
@@ -43,6 +44,7 @@ struct PhotoViewer: View {
                 .onChange(of: index) { _, _ in prefetch() }
                 .sheet(item: $info) { t in PhotoInfoSheet(lib: lib, id: t.id).environmentObject(app) }
                 .sheet(item: $denoise) { t in DenoiseSheet(ids: [t.id]) { flash($0) }.environmentObject(app) }
+                .sheet(item: $boardFor) { t in BoardPicker(photoIDs: [t.id]) { flash($0) }.environmentObject(app) }
                 .sheet(item: $albumFor) { t in AlbumPicker(photoIDs: [t.id]) { flash($0) }.environmentObject(app) }
                 .fullScreenCover(item: $editing) { t in
                     if let api = app.api { EditorView(api: api, items: t.items, index: t.index).environmentObject(app) }
@@ -74,6 +76,7 @@ struct PhotoViewer: View {
             Menu {
                 Button { info = PickerTarget(id: p.id) } label: { Label("Info", systemImage: "info.circle") }
                 Button { albumFor = PickerTarget(id: p.id) } label: { Label("Add to Album…", systemImage: "rectangle.stack.badge.plus") }
+                Button { boardFor = PickerTarget(id: p.id) } label: { Label("Add to Board…", systemImage: "square.on.square.dashed") }
                 Button { denoise = PickerTarget(id: p.id) } label: { Label("Denoise…", systemImage: "wand.and.stars") }
                 if lib.scope == .deleted {
                     Button { Task { if await lib.restore([p.id], api: app.api) { flash("Restored") } } } label: {

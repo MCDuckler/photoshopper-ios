@@ -29,6 +29,14 @@ final class AppModel: ObservableObject {
     @Published var reviewRequest: ReviewRequest?
     /// Somewhere else asks the Library to open this scope (e.g. a finished import's folder).
     @Published var libraryScope: Scope?
+    /// The board shown full screen, over everything.
+    @Published var board: BoardTarget?
+
+    /// `afterSheet`: a sheet is closing right now, and iOS only presents once it's gone.
+    func show(_ b: BoardTarget, afterSheet: Bool = false) {
+        guard afterSheet else { board = b; return }
+        Task { try? await Task.sleep(nanoseconds: 500_000_000); board = b }
+    }
 
     /// Library → Review with the library's scope and filter.
     func startReview(scope: Scope, filter: RatingFilter) {
@@ -121,7 +129,7 @@ final class AppModel: ObservableObject {
         route = kind
         connected = kind != .offline
         if was != kind, kind != .offline { append(.info, "Route: \(kind.label)") }
-        if was == .offline, kind != .offline { Task { await Outbox.shared.flush() } }
+        if was == .offline, kind != .offline { Task { await Outbox.shared.flush(); await BoardOutbox.shared.flush() } }
     }
 
     /// A request on the live route failed at the network level: re-probe, at most every 5 s.
@@ -261,7 +269,7 @@ final class AppModel: ObservableObject {
     }
 }
 
-enum AppTab: Hashable { case library, review, sync, settings }
+enum AppTab: Hashable { case library, boards, review, sync, settings }
 
 struct ReviewRequest: Equatable {
     let scope: Scope

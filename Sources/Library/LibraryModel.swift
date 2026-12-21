@@ -86,12 +86,18 @@ final class LibraryModel: ObservableObject {
     @Published var error: String?
     @Published var rowHeight: CGFloat = 120
 
+    /// A fixed list (a board's photos): never reloaded from the server as a scope.
+    private let fixed: Bool
+    /// The album's own order, when it was made by hand.
+    private var manual: [String: Int]?
+
     private var gen = 0
     private var layoutKey = ""
     private var layoutCache: [JSection] = []
     private var bag: Set<AnyCancellable> = []
 
-    init() {
+    init(fixed: Bool = false) {
+        self.fixed = fixed
         Outbox.shared.changes.sink { [weak self] c in self?.apply(c) }.store(in: &bag)
         LiveEvents.shared.batches.sink { [weak self] b in Task { await self?.live(b) } }.store(in: &bag)
     }
@@ -110,12 +116,15 @@ final class LibraryModel: ObservableObject {
     /// Changes from other devices / the computer, via the server's live feed.
     private func live(_ b: LiveBatch) async {
         guard let api = AppModel.shared.api else { return }
-        if case .album(let id, _) = scope, b.albums.contains(id) { await reload(api); return }
-        if b.reload { await reload(api); return }
+        if !fixed {
+            if !b.reordered.isEmpty { await AlbumStore.shared.load(api) }
+            if case .album(let id, _) = scope, b.albums.contains(id) { await reload(api); return }
+            if b.reload { await reload(api); return }
+        }
         let mine = b.ids.filter { id in loaded.contains { $0.id == id } }
         guard !mine.isEmpty, let fresh = try? await api.items(Array(mine)) else {
             // flags on photos not in this list can bring them into Favourites / Hidden / Deleted
-            if !b.ids.isEmpty, [Scope.favorites, .hidden, .deleted].contains(scope) { await reload(api) }
+            if !fixed, !b.ids.isEmpty, [Scope.favorites, .hidden, .deleted].contains(scope) { await reload(api) }
             return
         }
         patch(fresh)
@@ -203,10 +212,22 @@ final class LibraryModel: ObservableObject {
 
     var query: String { [scope.query, filter.query, "sort=" + sort.rawValue].filter { !$0.isEmpty }.joined(separator: "&") }
 
+    /// Shows exactly these photos in this order (the viewer over a board).
+    func show(_ list: [PhotoItem]) {
+        loaded = list
+    }
+
     func reload(_ api: API?) async {
-        guard let api else { return }
+        guard let api, !fixed else { return }
         gen += 1
         let my = gen
+        var order: [String: Int]?
+        if case .album(let id, _) = scope, AlbumStore.shared.albums.first(where: { $0.id == id })?.order_mode == "manual",
+           let o = try? await api.albumOrder(id) {
+            order = Dictionary(o.members.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        }
+        guard my == gen else { return }
+        manual = order
         loading = true
         error = nil
         var all: [PhotoItem] = []
@@ -218,7 +239,8 @@ final class LibraryModel: ObservableObject {
                 guard my == gen else { return }
                 all.append(contentsOf: page.items)
                 cursor = page.next_cursor
-                loaded = all      // show the first page right away
+                // show the first page right away
+                loaded = order.map { o in all.sorted { (o[$0.id] ?? .max) < (o[$1.id] ?? .max) } } ?? all
             } catch {
                 if my == gen { self.error = error.localizedDescription }
                 return
@@ -268,6 +290,10 @@ final class LibraryModel: ObservableObject {
     // MARK: justified layout (same idea as the web app's shared/layout.js)
 
     func sections(width: CGFloat, gap: CGFloat) -> [JSection] {
+        // an order made by hand runs across months: one section
+        if manual != nil, !items.isEmpty {
+            return [JSection(key: "manual", rows: Self.pack(items, width: width, targetH: rowHeight, gap: gap), count: items.count)]
+        }
         let key = "\(Int(width))|\(Int(rowHeight))|\(items.count)|\(items.first?.id ?? "")|\(items.last?.id ?? "")"
         if key == layoutKey { return layoutCache }
         var out: [JSection] = []
@@ -313,6 +339,7 @@ final class LibraryModel: ObservableObject {
     }
 
     static func monthTitle(_ key: String) -> String {
+        if key == "manual" { return "ALBUM ORDER" }
         let parts = key.split(separator: ":")
         guard parts.count == 2, let m = Int(parts[1]), (1...12).contains(m) else { return "Undated" }
         return "\(DateFormatter().monthSymbols[m - 1]) \(parts[0])".uppercased()

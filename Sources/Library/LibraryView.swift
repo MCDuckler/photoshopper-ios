@@ -4,6 +4,8 @@ import LocalAuthentication
 
 struct ShareBatch: Identifiable { let id = UUID(); let urls: [URL] }
 
+struct BoardPick: Identifiable { let id = UUID(); let photos: [String] }
+
 struct ViewerTarget: Identifiable { let id: Int }
 
 struct LibraryView: View {
@@ -24,6 +26,7 @@ struct LibraryView: View {
     @State private var adjustingDates: [String]?
     @State private var showDates = false
     @State private var denoising: [String]?
+    @State private var boardPick: BoardPick?
     @ObservedObject private var imports = ImportEngine.shared
     @ObservedObject private var cams = CameraBrowser.shared
     @ObservedObject private var films = FilmCatalog.shared
@@ -74,7 +77,7 @@ struct LibraryView: View {
             } message: { Text("They leave the library. The files stay in the computer's trash until it's emptied.") }
             .task { await films.load(app.api) }
             .searchable(text: $lib.search.text, placement: .toolbar, prompt: "Name, caption, keyword, lens…")
-            .safeAreaInset(edge: .top) { if !lib.selecting { searchChips } }
+            .safeAreaInset(edge: .top) { if !lib.selecting { VStack(spacing: 0) { boardBar; searchChips } } }
             .sheet(isPresented: $showDates) { DateRangeSheet(search: $lib.search) }
             .sheet(isPresented: Binding(get: { denoising != nil }, set: { if !$0 { denoising = nil } })) {
                 DenoiseSheet(ids: denoising ?? []) { flash($0) }.environmentObject(app)
@@ -106,6 +109,9 @@ struct LibraryView: View {
                 Task { await lib.reload(app.api) }
             }
             .onChange(of: imports.notice) { _, n in if let n { flash(n); imports.notice = nil } }
+            .sheet(item: $boardPick) { b in
+                BoardPicker(photoIDs: b.photos) { msg in flash(msg); lib.endSelection() }.environmentObject(app)
+            }
             .sheet(isPresented: $showAlbumPicker) {
                 AlbumPicker(photoIDs: ordered(lib.selected)) { msg in flash(msg); lib.endSelection() }
                     .environmentObject(app)
@@ -208,6 +214,24 @@ struct LibraryView: View {
                     if lib.search[keyPath: key] == v { Label(label(v), systemImage: "checkmark") } else { Text(label(v)) }
                 }
             }
+        }
+    }
+
+    /// An album's other view: its board, to sort it by hand.
+    @ViewBuilder private var boardBar: some View {
+        if case .album(let id, let name) = lib.scope {
+            Button { app.show(.album(id, name)) } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "square.on.square.dashed").foregroundStyle(Theme.red)
+                    Text("Sort by hand on the board").font(.custom("Helvetica Neue", size: 13).weight(.medium))
+                    Spacer()
+                    Theme.label("Board")
+                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 16).padding(.vertical, 9)
+                .background(.bar)
+            }
+            .buttonStyle(.plain)
         }
     }
 
@@ -325,6 +349,7 @@ struct LibraryView: View {
             HStack(spacing: 18) {
                 Menu {
                     Button { showAlbumPicker = true } label: { Label("Add to Album…", systemImage: "rectangle.stack.badge.plus") }
+                    Button { boardPick = BoardPick(photos: ordered(lib.selected)) } label: { Label("Add to Board…", systemImage: "square.on.square.dashed") }
                     if case .album(let aid, let aname) = lib.scope {
                         Button(role: .destructive) { removeFromAlbum(aid, aname) } label: { Label("Remove from \(aname)", systemImage: "minus.circle") }
                     }
@@ -652,6 +677,7 @@ struct ScopeSheet: View {
         if let onReview {
             Button { onReview(.album(a.id, a.name)) } label: { Label("Review This Album", systemImage: "rectangle.stack") }
         }
+        Button { done(); AppModel.shared.show(.album(a.id, a.name), afterSheet: true) } label: { Label("Open Board", systemImage: "square.on.square.dashed") }
         Button { newName = a.name; renaming = a } label: { Label("Rename…", systemImage: "pencil") }
         Button(role: .destructive) { deleting = a } label: { Label("Delete…", systemImage: "trash") }
     }

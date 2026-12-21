@@ -48,8 +48,12 @@ final class AlbumStore: ObservableObject {
     private func bump(_ id: Int, by n: Int) {
         if let i = albums.firstIndex(where: { $0.id == id }) {
             let a = albums[i]
-            albums[i] = Album(id: a.id, name: a.name, count: max(0, a.count + n), published: a.published)
+            albums[i] = Album(id: a.id, name: a.name, count: max(0, a.count + n), published: a.published, order_mode: a.order_mode)
         }
+    }
+
+    func setOrder(_ id: Int, _ mode: String?) {
+        if let i = albums.firstIndex(where: { $0.id == id }) { albums[i].order_mode = mode }
     }
 
     private func use(_ id: Int) {

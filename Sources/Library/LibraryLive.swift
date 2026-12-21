@@ -8,6 +8,7 @@ struct ChangeRow: Decodable {
     let kind: String
     let photo_id: String?
     let album_id: Int?
+    let payload: JSONValue?
 }
 
 /// What the library should do about a burst of changes.
@@ -15,6 +16,14 @@ struct LiveBatch {
     var ids: Set<String> = []
     var reload = false
     var albums: Set<Int> = []
+    /// Boards whose items changed; boards that were deleted; the list of boards needs a look.
+    var boards: Set<Int> = []
+    var boardsGone: Set<Int> = []
+    var boardList = false
+    /// The feed skipped changes: whatever is open has to reload.
+    var resync = false
+    /// Albums whose order changed (by hand, or back to dates).
+    var reordered: Set<Int> = []
 }
 
 /// The server's live feed (SSE). Change rows are batched (½ s) and handed to the
@@ -96,12 +105,20 @@ final class LiveEvents: ObservableObject {
             switch c.kind {
             case "photo_add", "restore": pending.reload = true
             case "album_add", "album_remove": if let a = c.album_id { pending.albums.insert(a) }
+            case "album_order": if let a = c.album_id { pending.albums.insert(a); pending.reordered.insert(a) }
+            case "board", "board_items", "board_delete":
+                pending.boardList = true
+                if let b = c.payload?["board_id"]?.double.map({ Int($0) }) {
+                    if c.kind == "board_delete" { pending.boardsGone.insert(b) } else { pending.boards.insert(b) }
+                }
             default: break
             }
             if let id = c.photo_id { pending.ids.insert(id) }
             schedule()
         case "resync":
             pending.reload = true
+            pending.resync = true
+            pending.boardList = true
             schedule()
         default:
             break   // scan / thumb / job: nothing the list shows

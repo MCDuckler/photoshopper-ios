@@ -55,13 +55,15 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ENABLE_USER_SCRIPT_SANDBOXING: "NO"
-  # Logic tests (fingerprint parity with the server), run on a simulator in CI.
+  # Logic tests (fingerprint parity with the server, the board model), run on a simulator in CI.
   P3KTests:
     type: bundle.unit-test
     platform: iOS
     sources:
       - path: Tests
       - path: Sources/Import/ImportFingerprint.swift
+      - path: Sources/Boards/BoardModel.swift
+      - path: Sources/Server/JSONValue.swift
     settings:
       base:
         GENERATE_INFOPLIST_FILE: "YES"

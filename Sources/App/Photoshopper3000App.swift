@@ -37,7 +37,7 @@ struct Photoshopper3000App: App {
                 LiveEvents.shared.start()
                 Task { await model.probe(); await model.syncIfDue(reason: "open") }
                 Task { await model.checkForUpdate() }
-                Task { await Outbox.shared.flush() }
+                Task { await Outbox.shared.flush(); await BoardOutbox.shared.flush() }
             case .background:
                 LiveEvents.shared.stop()
                 BackgroundSync.schedule()

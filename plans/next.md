@@ -344,3 +344,26 @@ The box's p3k-gate needs redeploying for `--qr`.
 **Not built yet:** sections timeline (Years/Months/Days), duplicates, bursts, video playback,
 compare 2–4 + editor split slider, F5 frames (S3), F6, Photos-library import source, HEIC
 10-bit for remote.
+
+---
+
+## Boards (2026-12-21, not compiled for iOS yet)
+
+The same boards as Lumen Photos (`/api/boards` on P3K, server branch `lumen-photos`), native
+for touch. `Sources/Boards/`:
+- `BoardModel` (Foundation only, port of Lumen's `board/mod.rs`, `Tests/BoardModelTests`),
+  `BoardStore` (API, list, `BoardOutbox`: writes per item kept on disk, last writer wins),
+  `BoardSession` (open board: undo, sorting, arranging, album order, live updates),
+  `BoardCanvasView`/`BoardNode`/`BoardImages` (UIKit canvas, one layer per item),
+  `BoardScreen`, `BoardsView`.
+- One finger moves an item or pans; two fingers always pan/zoom; hold adds to the selection or
+  starts a box; double tap opens a photo / edits text. The tray holds the album's photos that
+  aren't placed; drag them up or Place All.
+- Boards tab, "Sort by hand on the board" bar in an album, Add to Board in the library and
+  viewer. An album ordered by hand shows as one "Album order" section in the library.
+- Each device keeps its own camera (the desktop's view doesn't fit a phone).
+- Not in it: rotating or cropping on the board, drawing with Pencil pressure.
+
+Checked on Linux with the Swift 6.1 toolchain: model tests, type check against UIKit/SwiftUI
+stand-ins, and the session/outbox code run against a scratch server. **Still to do:** the CI
+build, then touch, keyboard and performance on a device.
