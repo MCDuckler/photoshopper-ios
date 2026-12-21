@@ -15,11 +15,21 @@
       "iconURL": "https://mcduckler.github.io/photoshopper-ios/icon.png",
       "tintColor": "#E4002B",
       "category": "photo-video",
-      "version": "0.9.0",
-      "versionDate": "2026-12-21T13:45:17Z",
-      "downloadURL": "https://github.com/MCDuckler/photoshopper-ios/releases/download/ios-0.9.0-202612211340/Photoshopper3000.ipa",
-      "size": 2867829,
+      "version": "0.9.1",
+      "versionDate": "2026-12-21T14:08:53Z",
+      "downloadURL": "https://github.com/MCDuckler/photoshopper-ios/releases/download/ios-0.9.1-202612211404/dance.duckduck.p3k.ipa",
+      "size": 2888512,
       "versions": [
+        {
+          "version": "0.9.1",
+          "buildVersion": "202612211404",
+          "date": "2026-12-21T14:08:53Z",
+          "localizedDescription": "Build 202612211404",
+          "downloadURL": "https://github.com/MCDuckler/photoshopper-ios/releases/download/ios-0.9.1-202612211404/dance.duckduck.p3k.ipa",
+          "size": 2888512,
+          "sha256": "ce6eb4ac409b7076a77c8dd62a21311179027e2c7ad8380b240395862fbf99b9",
+          "minOSVersion": "17.0"
+        },
         {
           "version": "0.9.0",
           "buildVersion": "202612211340",
@@ -114,9 +124,11 @@
       "appPermissions": {
         "entitlements": [],
         "privacy": {
-          "NSPhotoLibraryUsageDescription": "Puts your rendered photos into a Photos album and replaces them when you re-edit.",
-          "NSLocalNetworkUsageDescription": "Finds your Photoshopper server on the local network.",
-          "NSCameraUsageDescription": "Scans the server's pairing QR code."
+          "NSCameraUsageDescription": "Scan the pairing QR code shown by the Photoshopper server.",
+          "NSFaceIDUsageDescription": "Hidden photos stay behind Face ID, like in Photos.",
+          "NSLocalNetworkUsageDescription": "Photoshopper3000 finds your Photoshopper server on the local network.",
+          "NSPhotoLibraryAddUsageDescription": "Photoshopper3000 adds your rendered photos to a Photos album.",
+          "NSPhotoLibraryUsageDescription": "Photoshopper3000 puts your rendered photos into a Photos album (and replaces a photo there when you re-edit it)."
         }
       },
       "screenshots": []

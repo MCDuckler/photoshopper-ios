@@ -1,8 +1,8 @@
 {
-  "version": "0.9.0",
-  "build": "202612211340",
-  "bytes": 2867829,
-  "built": "2026-12-21T13:45:18Z",
-  "url": "https://github.com/MCDuckler/photoshopper-ios/releases/download/ios-0.9.0-202612211340/Photoshopper3000.ipa",
-  "notes": "0.9.0: Boards, to lay photos out and sort albums by hand"
+  "version": "0.9.1",
+  "build": "202612211404",
+  "bytes": 2888512,
+  "built": "2026-12-21T14:08:54Z",
+  "url": "https://github.com/MCDuckler/photoshopper-ios/releases/download/ios-0.9.1-202612211404/dance.duckduck.p3k.ipa",
+  "notes": "0.9.1: updates install through SideStore again; Albums from Frames asks first"
 }
