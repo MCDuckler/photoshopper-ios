@@ -1,8 +1,8 @@
 {
-  "version": "0.10.0",
-  "build": "202612220040",
-  "bytes": 3016189,
-  "built": "2026-12-22T00:44:57Z",
-  "url": "https://github.com/MCDuckler/photoshopper-ios/releases/download/ios-0.10.0-202612220040/dance.duckduck.p3k.ipa",
-  "notes": "0.10.0: Phone sync rebuilt: rides out bad connections, goes on in the background, shows what it's doing"
+  "version": "0.10.1",
+  "build": "202612220343",
+  "bytes": 3030782,
+  "built": "2026-12-22T03:48:46Z",
+  "url": "https://github.com/MCDuckler/photoshopper-ios/releases/download/ios-0.10.1-202612220343/dance.duckduck.p3k.ipa",
+  "notes": "0.10.1: Looks panel scrolls on the phone instead of covering the photo"
 }
