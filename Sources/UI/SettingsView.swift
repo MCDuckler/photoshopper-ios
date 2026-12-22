@@ -54,7 +54,7 @@ struct SettingsView: View {
                     Toggle("Only on Wi-Fi", isOn: $wifiOnly)
                         .onChange(of: wifiOnly) { _, v in Settings.wifiOnly = v }
                 } header: { Text("Background") } footer: {
-                    Text("iOS decides when background syncs run — usually overnight on the charger. Opening the app always syncs.")
+                    Text("iOS decides when background syncs run — usually overnight on the charger. A sync you leave halfway goes on downloading. Opening the app always syncs.")
                 }
                 Section {
                     Toggle("Use cellular data", isOn: $importCellular)
@@ -70,11 +70,11 @@ struct SettingsView: View {
                     Button("Re-scan album") { Task { await rescan() } }
                     if let rescanText { Theme.meta(rescanText) }
                 } header: { Text("Photos") } footer: {
-                    Text("Re-scan rebuilds this phone's record of what is already in the album — needed after reinstalling the app, so nothing is added twice.")
+                    Text("Re-scan rebuilds this phone's record of what is already in the album — needed after reinstalling the app, so nothing is added twice. A fresh install does it by itself.")
                 }
                 Section {
                     Button("Forget what was synced", role: .destructive) { confirmReset = true }
-                } footer: { Text("Nothing is deleted from Photos. The next sync re-adds every selected photo unless you re-scan first.") }
+                } footer: { Text("Nothing is deleted from Photos. The next sync reads the album again to find out what is there.") }
                 UpdateSection()
                 Section("About") {
                     LabeledContent("Device", value: ClientID.value)
@@ -90,7 +90,7 @@ struct SettingsView: View {
 
     private func rescan() async {
         let w = PhotosWriter()
-        guard await w.authorize() else { rescanText = "No Photos access."; return }
+        guard await w.authorize() else { rescanText = "Needs full access to Photos (iOS Settings)."; return }
         do {
             let id = try await w.albumID(named: Settings.albumName)
             let n = await w.rescan(albumID: id, into: SyncStore.shared) { i, total in

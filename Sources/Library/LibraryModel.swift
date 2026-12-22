@@ -273,6 +273,7 @@ final class LibraryModel: ObservableObject {
         do {
             try await api.addToPhone(ids, variant: variant)
             phoneIDs.formUnion(ids)
+            SyncController.shared.request(.selection)
             return true
         } catch { self.error = error.localizedDescription; return false }
     }
@@ -282,6 +283,7 @@ final class LibraryModel: ObservableObject {
         do {
             try await api.removeFromPhone(ids)
             phoneIDs.subtract(ids)
+            SyncController.shared.request(.selection)
             if scope == .phone { loaded.removeAll { ids.contains($0.id) }; layoutKey = "" }
             return true
         } catch { self.error = error.localizedDescription; return false }

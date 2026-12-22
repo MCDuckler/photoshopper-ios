@@ -2,51 +2,6 @@ import Foundation
 
 struct Health: Decodable { let ok: Bool; let service: String; let version: String? }
 
-struct SyncItem: Decodable, Identifiable, Hashable {
-    let id: String
-    let variant: String
-    let filename: String?
-    let capture_dt: String?
-    let rating: Int
-    let w: Int?
-    let h: Int?
-    let recipe_hash: String
-    let rendered: Bool
-    let available: Bool
-    let full_available: Bool
-
-    /// EXIF "YYYY:MM:DD HH:MM:SS" → Date, so the asset sorts at the shoot.
-    var captureDate: Date? {
-        guard let s = capture_dt, s.count >= 19 else { return nil }
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "yyyy:MM:dd HH:mm:ss"
-        return f.date(from: String(s.prefix(19)))
-    }
-}
-
-struct SyncSet: Decodable { let head: Int; let count: Int; let items: [SyncItem] }
-
-struct Export {
-    let data: Data
-    let recipeHash: String
-    let variant: String
-}
-
-enum APIError: LocalizedError {
-    case status(Int, String)
-    case stale(String)
-    /// The remote gate turned the device token down.
-    case gate
-    var errorDescription: String? {
-        switch self {
-        case .status(let c, let m): return "HTTP \(c): \(m)"
-        case .stale: return "Edit changed on the server"
-        case .gate: return "The remote device token was refused"
-        }
-    }
-}
-
 struct API {
     /// Fixed endpoint (probes, pairing); nil = follow `Route.shared`.
     private let fixed: (URL, String?)?
@@ -119,14 +74,9 @@ struct API {
         _ = try? await send(request("/api/sync/prepare", method: "POST", body: Data("{}".utf8)))
     }
 
-    /// Rendered JPEG. Renders on the server if not cached, so this can take a while.
-    func export(_ item: SyncItem) async throws -> Export {
-        let v = item.full_available ? item.variant : "web"
-        let path = "/api/photos/\(item.id)/export?variant=\(v)&hash=\(item.recipe_hash)"
-        let (d, http) = try await send(request(path, timeout: 180))
-        return Export(data: d,
-                      recipeHash: http.value(forHTTPHeaderField: "X-Recipe-Hash") ?? item.recipe_hash,
-                      variant: http.value(forHTTPHeaderField: "X-Variant") ?? v)
+    /// The rendered JPEG. The server renders it first if it isn't cached, so the first byte can take a while.
+    func exportRequest(_ item: SyncItem) -> URLRequest {
+        request("/api/photos/\(item.id)/export?variant=\(item.askVariant)&hash=\(item.recipe_hash)", timeout: 180)
     }
 }
 

@@ -110,11 +110,7 @@ struct PhotoViewer: View {
                 }
             }
             Button { Task { await togglePhone(p, onPhone) } } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: onPhone ? "checkmark" : "iphone.and.arrow.forward")
-                    Text(onPhone ? "ON THE PHONE — TAP TO REMOVE" : "SYNC TO PHONE")
-                        .font(.custom("Helvetica Neue", size: 12).weight(.bold)).tracking(1.2)
-                }
+                PhoneStateLabel(id: p.id, selected: onPhone)
                 .frame(maxWidth: .infinity).padding(.vertical, 13)
                 .foregroundStyle(onPhone ? Theme.red : .white)
                 .background(onPhone ? Color.clear : Theme.red)
@@ -168,7 +164,6 @@ struct PhotoViewer: View {
         let ok = onPhone ? await lib.removeFromPhone([p.id], api: app.api) : await lib.addToPhone([p.id], variant: "full", api: app.api)
         if ok {
             UINotificationFeedbackGenerator().notificationOccurred(.success)
-            Task { await app.sync(reason: "manual") }
         }
     }
 }

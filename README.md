@@ -32,8 +32,11 @@ iCloud Photos has them on every device.
 - **Capture date kept.** Photos land at the moment they were shot, not at import time.
 - **Reinstall-safe.** Every exported JPEG carries an XMP tag with its Photoshopper id and
   edit hash; Settings › *Re-scan album* rebuilds the sync record from the album.
-- Syncs when opened, on pull-to-refresh, and in the background (iOS decides when, usually
-  on the charger). LAN only: the phone must reach the Photoshopper server.
+- **Rides out bad connections.** Lost connections are retried and never count against a photo;
+  a photo that really fails is listed with its error and tried again later. Files that made it
+  to the phone are kept, and a sync you leave halfway goes on downloading in the background.
+- Syncs when opened, when the selection changes, on pull-to-refresh, and in the background (iOS decides when, usually
+  on the charger), at home or through the remote gate.
 
 ## Install
 

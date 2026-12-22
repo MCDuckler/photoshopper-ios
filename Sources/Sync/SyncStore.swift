@@ -6,113 +6,159 @@ import SQLite3
 struct SyncedRow: Equatable {
     var photoID: String
     var recipeHash: String
+    /// The size that was asked for (what the server's set is compared with).
     var variant: String
     var assetID: String
     var bytes: Int
     var syncedAt: Date
 }
 
-final class SyncStore {
-    static let shared = SyncStore()
-    private var db: OpaquePointer?
-    private let lock = NSLock()
-
-    private init() {
+final class SyncStore: @unchecked Sendable {
+    static let shared: SyncStore = {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let path = dir.appendingPathComponent("sync.sqlite").path
+        return SyncStore(path: dir.appendingPathComponent("sync.sqlite").path)
+    }()
+    private var db: OpaquePointer?
+    private let lock = NSLock()
+    private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+    init(path: String) {
         sqlite3_open(path, &db)
+        sqlite3_busy_timeout(db, 3000)
+        let cols = "asset_id TEXT NOT NULL, bytes INTEGER NOT NULL DEFAULT 0, synced_at REAL NOT NULL"
         exec("""
         CREATE TABLE IF NOT EXISTS synced (
-            photo_id TEXT PRIMARY KEY, recipe_hash TEXT NOT NULL, variant TEXT NOT NULL,
-            asset_id TEXT NOT NULL, bytes INTEGER NOT NULL DEFAULT 0, synced_at REAL NOT NULL);
+            photo_id TEXT PRIMARY KEY, recipe_hash TEXT NOT NULL, variant TEXT NOT NULL, \(cols));
         CREATE TABLE IF NOT EXISTS failures (photo_id TEXT PRIMARY KEY, count INTEGER NOT NULL, last_error TEXT, at REAL NOT NULL);
+        CREATE TABLE IF NOT EXISTS intents (
+            photo_id TEXT PRIMARY KEY, recipe_hash TEXT NOT NULL, variant TEXT NOT NULL, \(cols));
+        CREATE TABLE IF NOT EXISTS trash (
+            photo_id TEXT NOT NULL, recipe_hash TEXT NOT NULL, variant TEXT NOT NULL,
+            asset_id TEXT PRIMARY KEY, bytes INTEGER NOT NULL DEFAULT 0, synced_at REAL NOT NULL,
+            asked INTEGER NOT NULL DEFAULT 0);
         """)
+        // Before 0.10 a lost connection counted against every photo left, and three strikes
+        // was forever: those counts say nothing about the photos.
+        var version = 0
+        query("PRAGMA user_version", []) { version = Int(sqlite3_column_int($0, 0)) }
+        if version < 1 { exec("DELETE FROM failures; PRAGMA user_version = 1;") }
     }
+
+    deinit { sqlite3_close(db) }
+
+    // MARK: SQLite (call with the lock held, or from init)
 
     private func exec(_ sql: String) { sqlite3_exec(db, sql, nil, nil, nil) }
 
-    private func col(_ st: OpaquePointer?, _ i: Int32) -> String {
-        guard let c = sqlite3_column_text(st, i) else { return "" }
-        return String(cString: c)
+    private func query(_ sql: String, _ args: [Any], _ each: (OpaquePointer?) -> Void = { _ in }) {
+        var st: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &st, nil) == SQLITE_OK else { return }
+        defer { sqlite3_finalize(st) }
+        for (n, a) in args.enumerated() {
+            let i = Int32(n + 1)
+            switch a {
+            case let v as String: sqlite3_bind_text(st, i, v, -1, transient)
+            case let v as Int: sqlite3_bind_int64(st, i, Int64(v))
+            case let v as Double: sqlite3_bind_double(st, i, v)
+            default: sqlite3_bind_null(st, i)
+            }
+        }
+        while sqlite3_step(st) == SQLITE_ROW { each(st) }
     }
 
-    private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+    private func col(_ st: OpaquePointer?, _ i: Int32) -> String {
+        sqlite3_column_text(st, i).map { String(cString: $0) } ?? ""
+    }
 
-    func all() -> [String: SyncedRow] {
-        lock.lock(); defer { lock.unlock() }
-        var out: [String: SyncedRow] = [:]
-        var st: OpaquePointer?
-        guard sqlite3_prepare_v2(db, "SELECT photo_id, recipe_hash, variant, asset_id, bytes, synced_at FROM synced", -1, &st, nil) == SQLITE_OK else { return out }
-        defer { sqlite3_finalize(st) }
-        while sqlite3_step(st) == SQLITE_ROW {
-            let r = SyncedRow(photoID: col(st, 0),
-                              recipeHash: col(st, 1),
-                              variant: col(st, 2),
-                              assetID: col(st, 3),
-                              bytes: Int(sqlite3_column_int64(st, 4)),
-                              syncedAt: Date(timeIntervalSince1970: sqlite3_column_double(st, 5)))
-            out[r.photoID] = r
+    private static let cols = "photo_id, recipe_hash, variant, asset_id, bytes, synced_at"
+
+    private func rows(_ table: String, _ tail: String = "") -> [SyncedRow] {
+        var out: [SyncedRow] = []
+        query("SELECT \(Self.cols) FROM \(table) \(tail)", []) { st in
+            out.append(SyncedRow(photoID: col(st, 0), recipeHash: col(st, 1), variant: col(st, 2), assetID: col(st, 3),
+                                 bytes: Int(sqlite3_column_int64(st, 4)),
+                                 syncedAt: Date(timeIntervalSince1970: sqlite3_column_double(st, 5))))
         }
         return out
     }
 
-    func upsert(_ r: SyncedRow) {
-        lock.lock(); defer { lock.unlock() }
-        var st: OpaquePointer?
-        let sql = "INSERT INTO synced(photo_id, recipe_hash, variant, asset_id, bytes, synced_at) VALUES(?,?,?,?,?,?) ON CONFLICT(photo_id) DO UPDATE SET recipe_hash=excluded.recipe_hash, variant=excluded.variant, asset_id=excluded.asset_id, bytes=excluded.bytes, synced_at=excluded.synced_at"
-        guard sqlite3_prepare_v2(db, sql, -1, &st, nil) == SQLITE_OK else { return }
-        defer { sqlite3_finalize(st) }
-        sqlite3_bind_text(st, 1, r.photoID, -1, SQLITE_TRANSIENT)
-        sqlite3_bind_text(st, 2, r.recipeHash, -1, SQLITE_TRANSIENT)
-        sqlite3_bind_text(st, 3, r.variant, -1, SQLITE_TRANSIENT)
-        sqlite3_bind_text(st, 4, r.assetID, -1, SQLITE_TRANSIENT)
-        sqlite3_bind_int64(st, 5, Int64(r.bytes))
-        sqlite3_bind_double(st, 6, r.syncedAt.timeIntervalSince1970)
-        sqlite3_step(st)
-        clearFailure(r.photoID, locked: true)
+    private func put(_ table: String, _ r: SyncedRow) {
+        query("INSERT OR REPLACE INTO \(table)(\(Self.cols)) VALUES(?,?,?,?,?,?)",
+              [r.photoID, r.recipeHash, r.variant, r.assetID, r.bytes, r.syncedAt.timeIntervalSince1970])
     }
 
-    func remove(_ photoID: String) {
+    private func locked<T>(_ body: () -> T) -> T {
         lock.lock(); defer { lock.unlock() }
-        var st: OpaquePointer?
-        guard sqlite3_prepare_v2(db, "DELETE FROM synced WHERE photo_id = ?", -1, &st, nil) == SQLITE_OK else { return }
-        defer { sqlite3_finalize(st) }
-        sqlite3_bind_text(st, 1, photoID, -1, SQLITE_TRANSIENT)
-        sqlite3_step(st)
+        return body()
     }
 
-    func removeAll() {
-        lock.lock(); defer { lock.unlock() }
-        exec("DELETE FROM synced; DELETE FROM failures;")
+    private func transaction(_ body: () -> Void) {
+        locked { exec("BEGIN IMMEDIATE"); body(); exec("COMMIT") }
     }
+
+    // MARK: what is in Photos
+
+    func all() -> [String: SyncedRow] {
+        locked { Dictionary(rows("synced").map { ($0.photoID, $0) }, uniquingKeysWith: { a, _ in a }) }
+    }
+
+    /// Written while Photos is creating the asset, so a crash right after can't leave a
+    /// copy nobody knows about (and a second one next time).
+    func intend(_ r: SyncedRow) { locked { put("intents", r) } }
+    func intents() -> [SyncedRow] { locked { rows("intents") } }
+    func dropIntent(_ photoID: String) { locked { query("DELETE FROM intents WHERE photo_id = ?", [photoID]) } }
+
+    /// The asset exists. Whatever the photo had before becomes an old copy to clear.
+    func commit(_ r: SyncedRow) {
+        transaction {
+            for old in rows("synced") where old.photoID == r.photoID && old.assetID != r.assetID { put("trash", old) }
+            put("synced", r)
+            query("DELETE FROM trash WHERE asset_id = ?", [r.assetID])
+            query("DELETE FROM intents WHERE photo_id = ?", [r.photoID])
+            query("DELETE FROM failures WHERE photo_id = ?", [r.photoID])
+        }
+    }
+
+    func remove(_ photoID: String) { locked { query("DELETE FROM synced WHERE photo_id = ?", [photoID]) } }
+
+    func removeAll() { locked { exec("DELETE FROM synced; DELETE FROM failures; DELETE FROM intents; DELETE FROM trash;") } }
+
+    // MARK: old copies waiting to be deleted (iOS asks the user, who may say no)
+
+    func trash() -> [SyncedRow] { locked { rows("trash") } }
+    func unaskedTrash() -> [SyncedRow] { locked { rows("trash", "WHERE asked = 0") } }
+
+    func moveToTrash(_ r: SyncedRow) {
+        transaction { put("trash", r); query("DELETE FROM synced WHERE photo_id = ?", [r.photoID]) }
+    }
+
+    func markAsked(_ assetIDs: [String]) {
+        transaction { for a in assetIDs { query("UPDATE trash SET asked = 1 WHERE asset_id = ?", [a]) } }
+    }
+
+    func forgetTrash(_ assetIDs: [String]) {
+        transaction { for a in assetIDs { query("DELETE FROM trash WHERE asset_id = ?", [a]) } }
+    }
+
+    // MARK: failures
 
     func noteFailure(_ photoID: String, _ error: String) {
-        lock.lock(); defer { lock.unlock() }
-        var st: OpaquePointer?
-        let sql = "INSERT INTO failures(photo_id, count, last_error, at) VALUES(?,1,?,?) ON CONFLICT(photo_id) DO UPDATE SET count=count+1, last_error=excluded.last_error, at=excluded.at"
-        guard sqlite3_prepare_v2(db, sql, -1, &st, nil) == SQLITE_OK else { return }
-        defer { sqlite3_finalize(st) }
-        sqlite3_bind_text(st, 1, photoID, -1, SQLITE_TRANSIENT)
-        sqlite3_bind_text(st, 2, error, -1, SQLITE_TRANSIENT)
-        sqlite3_bind_double(st, 3, Date().timeIntervalSince1970)
-        sqlite3_step(st)
+        locked {
+            query("INSERT INTO failures(photo_id, count, last_error, at) VALUES(?,1,?,?) ON CONFLICT(photo_id) DO UPDATE SET count=count+1, last_error=excluded.last_error, at=excluded.at",
+                  [photoID, error, Date().timeIntervalSince1970])
+        }
     }
 
-    func failureCount(_ photoID: String) -> Int {
-        lock.lock(); defer { lock.unlock() }
-        var st: OpaquePointer?
-        guard sqlite3_prepare_v2(db, "SELECT count FROM failures WHERE photo_id = ?", -1, &st, nil) == SQLITE_OK else { return 0 }
-        defer { sqlite3_finalize(st) }
-        sqlite3_bind_text(st, 1, photoID, -1, SQLITE_TRANSIENT)
-        return sqlite3_step(st) == SQLITE_ROW ? Int(sqlite3_column_int(st, 0)) : 0
-    }
-
-    private func clearFailure(_ photoID: String, locked: Bool) {
-        var st: OpaquePointer?
-        guard sqlite3_prepare_v2(db, "DELETE FROM failures WHERE photo_id = ?", -1, &st, nil) == SQLITE_OK else { return }
-        defer { sqlite3_finalize(st) }
-        sqlite3_bind_text(st, 1, photoID, -1, SQLITE_TRANSIENT)
-        sqlite3_step(st)
+    func failures() -> [String: SyncFailure] {
+        locked {
+            var out: [String: SyncFailure] = [:]
+            query("SELECT photo_id, count, last_error, at FROM failures", []) { st in
+                let id = col(st, 0)
+                out[id] = SyncFailure(id: id, name: id, error: col(st, 2), count: Int(sqlite3_column_int(st, 1)),
+                                      at: Date(timeIntervalSince1970: sqlite3_column_double(st, 3)))
+            }
+            return out
+        }
     }
 }

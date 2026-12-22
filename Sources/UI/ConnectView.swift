@@ -49,7 +49,7 @@ struct ConnectView: View {
                     scanning = false
                     Task {
                         busy = true
-                        if await model.connect(qr: code) { error = nil; await model.sync(reason: "manual") }
+                        if await model.connect(qr: code) { error = nil; await SyncController.shared.sync(.manual) }
                         else { error = "That QR code is not a Photoshopper pairing or remote code." }
                         busy = false
                     }
@@ -63,7 +63,7 @@ struct ConnectView: View {
         defer { busy = false }
         if await model.connect(url: u, token: token.isEmpty ? nil : token) {
             error = nil
-            await model.sync(reason: "manual")
+            await SyncController.shared.sync(.manual)
         } else {
             error = "Could not reach \(u)."
         }

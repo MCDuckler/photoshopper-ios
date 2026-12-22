@@ -24,6 +24,8 @@ struct LiveBatch {
     var resync = false
     /// Albums whose order changed (by hand, or back to dates).
     var reordered: Set<Int> = []
+    /// Photos were put on (or taken off) the phone from somewhere else.
+    var phone = false
 }
 
 /// The server's live feed (SSE). Change rows are batched (½ s) and handed to the
@@ -104,6 +106,7 @@ final class LiveEvents: ObservableObject {
             lastSeq = max(lastSeq ?? 0, c.seq)
             switch c.kind {
             case "photo_add", "restore": pending.reload = true
+            case "sync_add", "sync_remove": pending.phone = true
             case "album_add", "album_remove": if let a = c.album_id { pending.albums.insert(a) }
             case "album_order": if let a = c.album_id { pending.albums.insert(a); pending.reordered.insert(a) }
             case "board", "board_items", "board_delete":

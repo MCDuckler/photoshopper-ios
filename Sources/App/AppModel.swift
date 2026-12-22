@@ -18,10 +18,6 @@ final class AppModel: ObservableObject {
     @Published var serverName: String = ""
     @Published var discovered: [DiscoveredServer] = []
 
-    @Published var running: Bool = false
-    @Published var progress: Double = 0
-    @Published var status: String = "Not synced yet"
-    @Published var counts = SyncCounts()
     @Published var lastSync: Date? = Settings.lastSync
     @Published var log: [LogLine] = LogStore.load()
 
@@ -233,35 +229,6 @@ final class AppModel: ObservableObject {
         return false
     }
 
-    func syncIfDue(reason: String) async {
-        guard !running else { return }
-        if let last = lastSync, Date().timeIntervalSince(last) < 60, reason != "manual" { return }
-        await sync(reason: reason)
-    }
-
-    func sync(reason: String, deadline: Date? = nil) async {
-        guard !running, let api else { return }
-        if route == .offline, await probe() == .offline { status = "Server not reachable"; return }
-        running = true
-        progress = 0
-        defer { running = false }
-        let engine = SyncEngine(api: api, store: SyncStore.shared, writer: PhotosWriter())
-        let result = await engine.run(deadline: deadline) { [weak self] p, text in
-            Task { @MainActor in
-                self?.progress = p
-                self?.status = text
-            }
-        }
-        counts = result.counts
-        connected = result.reachedServer
-        for line in result.log { append(line.level, line.text) }
-        if result.reachedServer {
-            lastSync = Date()
-            Settings.lastSync = lastSync
-        }
-        status = result.summary
-    }
-
     func append(_ level: LogLine.Level, _ text: String) {
         log.insert(LogLine(date: Date(), level: level, text: text), at: 0)
         if log.count > 400 { log.removeLast(log.count - 400) }
@@ -277,15 +244,8 @@ struct ReviewRequest: Equatable {
     let n = UUID()
 }
 
-struct SyncCounts: Codable, Equatable {
-    var selected = 0
-    var inPhotos = 0
-    var pending = 0
-    var failed = 0
-}
-
 struct LogLine: Codable, Identifiable, Equatable {
-    enum Level: String, Codable { case info, added, replaced, removed, error }
+    typealias Level = LogLevel
     var id = UUID()
     var date: Date
     var level: Level

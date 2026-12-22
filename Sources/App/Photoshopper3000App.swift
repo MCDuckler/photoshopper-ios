@@ -5,6 +5,13 @@ import BackgroundTasks
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
                      completionHandler: @escaping () -> Void) {
+        if identifier == BackgroundExports.identifier {
+            Task { @MainActor in
+                BackgroundExports.shared.backgroundCompletion = completionHandler
+                BackgroundExports.shared.wake()
+            }
+            return
+        }
         guard identifier == UploadTransport.identifier else { completionHandler(); return }
         Task { @MainActor in ImportEngine.shared.transport.backgroundCompletion = completionHandler }
     }
@@ -18,6 +25,7 @@ struct Photoshopper3000App: App {
 
     init() {
         BackgroundSync.register()
+        SyncController.registerContinued()
         Task { @MainActor in _ = ImportEngine.shared }
     }
 
@@ -35,7 +43,7 @@ struct Photoshopper3000App: App {
             switch new {
             case .active:
                 LiveEvents.shared.start()
-                Task { await model.probe(); await model.syncIfDue(reason: "open") }
+                Task { await model.probe(); SyncController.shared.resumeIfNeeded(opened: true) }
                 Task { await model.checkForUpdate() }
                 Task { await Outbox.shared.flush(); await BoardOutbox.shared.flush() }
             case .background:

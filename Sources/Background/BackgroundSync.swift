@@ -17,30 +17,36 @@ enum BackgroundSync {
         }
     }
 
-    static func schedule() {
+    @MainActor static func schedule() {
+        let unfinished = SyncController.shared.open > 0
         guard Settings.backgroundSync else {
             BGTaskScheduler.shared.cancelAllTaskRequests()
             return
         }
         let r = BGAppRefreshTaskRequest(identifier: refreshID)
-        r.earliestBeginDate = Date(timeIntervalSinceNow: 2 * 3600)
+        r.earliestBeginDate = Date(timeIntervalSinceNow: unfinished ? 15 * 60 : 2 * 3600)
         try? BGTaskScheduler.shared.submit(r)
         let p = BGProcessingTaskRequest(identifier: syncID)
         p.requiresNetworkConnectivity = true
-        p.requiresExternalPower = true
-        p.earliestBeginDate = Date(timeIntervalSinceNow: 30 * 60)
+        p.requiresExternalPower = !unfinished
+        p.earliestBeginDate = Date(timeIntervalSinceNow: unfinished ? 60 : 30 * 60)
         try? BGTaskScheduler.shared.submit(p)
     }
 
     private static func handle(_ task: BGTask, budget: TimeInterval) {
-        schedule()
+        // Completing twice, or not at all, costs future background time: always here, once.
         let work = Task { @MainActor in
+            schedule()
             let wifi = await onWiFi()
-            if Settings.wifiOnly && !wifi { task.setTaskCompleted(success: true); return }
-            await AppModel.shared.sync(reason: "background", deadline: Date(timeIntervalSinceNow: budget - 5))
-            task.setTaskCompleted(success: true)
+            if !Settings.wifiOnly || wifi {
+                await SyncController.shared.sync(.background, deadline: Date(timeIntervalSinceNow: budget - 5))
+            }
+            task.setTaskCompleted(success: SyncController.shared.outcome.kind == .upToDate)
         }
-        task.expirationHandler = { work.cancel() }
+        task.expirationHandler = {
+            work.cancel()
+            DispatchQueue.main.async { MainActor.assumeIsolated { SyncController.shared.stop() } }
+        }
     }
 
     static func onWiFi() async -> Bool {

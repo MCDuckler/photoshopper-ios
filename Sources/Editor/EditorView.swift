@@ -449,8 +449,8 @@ struct EditorView: View {
     private func syncToPhone() async {
         do {
             try await m.api.addToPhone([m.item.id], variant: "full")
+            SyncController.shared.request(.selection)
             m.toast = "On its way to the phone album"
-            Task { await app.sync(reason: "manual") }
         } catch { m.toast = error.localizedDescription }
     }
 }

@@ -539,7 +539,6 @@ struct LibraryView: View {
         if await lib.addToPhone(ids, variant: variant, api: app.api) {
             flash("\(ids.count) added — syncing")
             lib.endSelection()
-            await app.sync(reason: "manual")
         } else if let e = lib.error { flash(e) }
     }
 
@@ -548,7 +547,6 @@ struct LibraryView: View {
         if await lib.removeFromPhone(ids, api: app.api) {
             flash("\(ids.count) removed — syncing")
             lib.endSelection()
-            await app.sync(reason: "manual")
         } else if let e = lib.error { flash(e) }
     }
 
@@ -576,8 +574,7 @@ struct PhotoCell: View {
             }
             .overlay(alignment: .bottomTrailing) {
                 if onPhone {
-                    Image(systemName: "iphone").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
-                        .padding(3).background(Theme.red).padding(4)
+                    PhoneBadge(id: item.id)
                 }
             }
             .overlay(alignment: .topLeading) {
