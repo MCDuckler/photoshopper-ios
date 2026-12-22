@@ -54,14 +54,17 @@ struct EditorView: View {
                     }
                 }
             } else {
-                VStack(spacing: 0) {
-                    topBar
-                    imageArea
-                    panel
-                        .frame(minHeight: 64)
-                        .animation(.easeOut(duration: 0.18), value: m.tool)
-                    if !m.category.tools.isEmpty { toolStrip }
-                    categoryBar
+                GeometryReader { g in
+                    VStack(spacing: 0) {
+                        topBar
+                        imageArea
+                        // The photo keeps about a third of the screen; a longer panel scrolls.
+                        panel(maxHeight: max(120, g.size.height * 0.42))
+                            .frame(minHeight: 64)
+                            .animation(.easeOut(duration: 0.18), value: m.tool)
+                        if !m.category.tools.isEmpty { toolStrip }
+                        categoryBar
+                    }
                 }
             }
         }
@@ -334,9 +337,9 @@ struct EditorView: View {
 
     // MARK: panel + strips
 
-    @ViewBuilder private var panel: some View {
+    @ViewBuilder private func panel(maxHeight: CGFloat) -> some View {
         switch m.category {
-        case .looks: LooksPanel(m: m)
+        case .looks: LooksPanel(m: m, maxHeight: maxHeight)
         case .crop: CropPanel(m: m)
         default:
             switch m.tool {

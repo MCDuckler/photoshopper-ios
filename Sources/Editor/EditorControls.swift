@@ -46,32 +46,28 @@ struct Ruler: View {
             ctx.stroke(needle, with: .color(Theme.red), lineWidth: 2)
         }
         .frame(height: 40)
-        .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { g in
-                    if start == nil { start = pos }
-                    var p = (start ?? pos) - Double(g.translation.width / perUnit)
-                    p = min(hi, max(lo, p))
-                    if abs(p - defPos) < (hi - lo) * 0.012 { p = defPos }
-                    let tick = Int(((p - lo) / (hi - lo) * Double(ticks)).rounded())
-                    if tick != lastTick {
-                        if lastTick != nil { Haptics.tick() }
-                        lastTick = tick
-                    }
-                    onChange(spec.value(at: p))
+        .overlay {
+            DragSurface(horizontalOnly: true, onDrag: { _, dx in
+                if start == nil { start = pos }
+                var p = (start ?? pos) - Double(dx / perUnit)
+                p = min(hi, max(lo, p))
+                if abs(p - defPos) < (hi - lo) * 0.012 { p = defPos }
+                let tick = Int(((p - lo) / (hi - lo) * Double(ticks)).rounded())
+                if tick != lastTick {
+                    if lastTick != nil { Haptics.tick() }
+                    lastTick = tick
                 }
-                .onEnded { _ in
-                    start = nil
-                    lastTick = nil
-                    onEnd()
-                }
-        )
-        .simultaneousGesture(TapGesture(count: 2).onEnded {
-            onChange(spec.def)
-            onEnd()
-            Haptics.arm()
-        })
+                onChange(spec.value(at: p))
+            }, onEnd: {
+                start = nil
+                lastTick = nil
+                onEnd()
+            }, onDoubleTap: {
+                onChange(spec.def)
+                onEnd()
+                Haptics.arm()
+            })
+        }
         .accessibilityElement()
         .accessibilityLabel(spec.label)
         .accessibilityValue(spec.text(value))
@@ -530,6 +526,10 @@ struct CropPanel: View {
 struct LooksPanel: View {
     @ObservedObject var m: EditorModel
     var wide = false
+    /// On the phone: the tallest the part under the tabs may get before it scrolls. The iPad
+    /// inspector scrolls as a whole and leaves this nil.
+    var maxHeight: CGFloat?
+    @State private var contentHeight: CGFloat = 150
     @State private var section = 4
     @State private var group = "All"
 
@@ -544,6 +544,27 @@ struct LooksPanel: View {
             }
             .pickerStyle(.segmented)
             .padding(.horizontal, 16)
+            if let maxHeight {
+                ScrollView {
+                    sectionContent
+                        .background(GeometryReader { g in
+                            Color.clear
+                                .onAppear { contentHeight = g.size.height }
+                                .onChange(of: g.size.height) { _, h in contentHeight = h }
+                        })
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicatorsFlash(onAppear: true)
+                .frame(height: min(contentHeight, maxHeight))
+            } else {
+                sectionContent
+            }
+        }
+        .padding(.top, 8)
+    }
+
+    private var sectionContent: some View {
+        VStack(spacing: 8) {
             switch section {
             case 4: FilmPanel(m: m, wide: wide)
             case 0: lutSection
@@ -552,7 +573,7 @@ struct LooksPanel: View {
             default: dateSection
             }
         }
-        .padding(.top, 8)
+        .frame(maxWidth: .infinity)
     }
 
     // LUTs

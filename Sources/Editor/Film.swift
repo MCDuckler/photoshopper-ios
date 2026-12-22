@@ -242,19 +242,21 @@ struct FiltrationPad: View {
                     HStack { Theme.meta("yellower"); Spacer(); Theme.meta("bluer") }.padding(.horizontal, 4)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0)
-                    .onChanged { v in
-                        let fx = Double(v.location.x / w), fy = Double(v.location.y / h)
-                        let ny = max(-range, min(range, (fx * 2 - 1) * range)).rounded()
-                        let nm = max(-range, min(range, (1 - fy * 2) * range)).rounded()
-                        onChange(abs(ny) < 2 ? 0 : ny, abs(nm) < 2 ? 0 : nm)
-                    }
-                    .onEnded { _ in onEnd() })
-                .simultaneousGesture(TapGesture(count: 2).onEnded { onChange(0, 0); onEnd(); Haptics.arm() })
+                .overlay {
+                    DragSurface(onDrag: { p, _ in place(p, in: g.size) }, onEnd: onEnd,
+                                onTap: { p in place(p, in: g.size); onEnd() },
+                                onDoubleTap: { onChange(0, 0); onEnd(); Haptics.arm() })
+                }
             }
             .frame(height: 140)
         }
+    }
+
+    private func place(_ p: CGPoint, in size: CGSize) {
+        let fx = Double(p.x / max(size.width, 1)), fy = Double(p.y / max(size.height, 1))
+        let ny = max(-range, min(range, (fx * 2 - 1) * range)).rounded()
+        let nm = max(-range, min(range, (1 - fy * 2) * range)).rounded()
+        onChange(abs(ny) < 2 ? 0 : ny, abs(nm) < 2 ? 0 : nm)
     }
 }
 
