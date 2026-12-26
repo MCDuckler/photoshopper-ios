@@ -1,8 +1,8 @@
 {
-  "version": "0.11.0",
-  "build": "202612262126",
-  "bytes": 3151812,
-  "built": "2026-12-26T21:32:40Z",
-  "url": "https://github.com/MCDuckler/photoshopper-ios/releases/download/ios-0.11.0-202612262126/dance.duckduck.p3k.ipa",
-  "notes": "Library copy on the phone, and a grid that takes any length (0.11.0)"
+  "version": "0.11.1",
+  "build": "202612262152",
+  "bytes": 3152856,
+  "built": "2026-12-26T22:02:44Z",
+  "url": "https://github.com/MCDuckler/photoshopper-ios/releases/download/ios-0.11.1-202612262152/dance.duckduck.p3k.ipa",
+  "notes": "0.11.1: the library loads on the phone again"
 }
