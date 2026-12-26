@@ -5,7 +5,8 @@ import Combine
 protocol LibraryRemote: Sendable {
     /// Which library it serves (0: it doesn't say).
     func libraryID() async throws -> Int
-    func cameraRoot() async throws -> String
+    /// The library's folders, named from the camera folder.
+    func folders() async throws -> [Folder]
     func photos(query: String, cursor: String?) async throws -> PhotoPage
     func items(_ ids: [String]) async throws -> [PhotoItem]
     func changes(since: Int, limit: Int) async throws -> ChangePage
@@ -62,6 +63,7 @@ final class LibraryStore: ObservableObject {
     var albums: [Album] { copy.complete ? copy.albums.filter { (counts[$0.id] ?? 0) > 0 || $0.count == 0 } : copy.albums }
 
     var folders: [Folder] {
+        guard copy.complete else { return [] }
         if let f = folderCache { return f }
         let f = copy.folders()
         folderCache = f
@@ -136,12 +138,12 @@ final class LibraryStore: ObservableObject {
         let show = state != .ready
         var new = LibraryCopy()
         new.library = id
-        new.root = try await remote.cameraRoot()
         // first where the log stands, then the list: what changes meanwhile is caught up after
         new.seq = try await remote.changes(since: 1 << 52, limit: 1).head
         func holdInto(_ c: inout LibraryCopy) { for u in unsent() { c.hold(u.ids, rating: u.rating, ts: u.ts) } }
         async let albums = remote.albums()
         async let phone = remote.phoneIDs()
+        async let folders = remote.folders()
         for part in ["kinds=raw&hidden=include&include_rejected=true", "kinds=raw&hidden=include&include_rejected=true&deleted=only"] {
             var cursor: String?
             repeat {
@@ -158,6 +160,7 @@ final class LibraryStore: ObservableObject {
                 }
             } while cursor != nil
         }
+        new.findRoot(try await folders.map(\.path))
         new.albums = try await albums
         new.phone = try await phone
         try await loadMembers(remote, new.albums.map(\.id)) { new.members[$0] = $1 }

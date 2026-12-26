@@ -36,12 +36,6 @@ extension LibraryStore {
 extension API: LibraryRemote {
     func libraryID() async throws -> Int { try await health(timeout: 10).library ?? 0 }
 
-    func cameraRoot() async throws -> String {
-        struct R: Decodable { let camera_root: String }
-        let (d, _) = try await send(request("/api/library/roots"))
-        return try JSONDecoder().decode(R.self, from: d).camera_root
-    }
-
     func changes(since: Int, limit: Int) async throws -> ChangePage {
         let (d, _) = try await send(request("/api/changes?since=\(since)&limit=\(limit)", timeout: 30))
         return try JSONDecoder().decode(ChangePage.self, from: d)

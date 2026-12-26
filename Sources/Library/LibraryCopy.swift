@@ -127,6 +127,33 @@ struct LibraryCopy {
         return Touched(removed: have)
     }
 
+    /// Where the camera folder lies: the server tells that only to its own computer, but it names
+    /// the folders below it, and the photos come with their whole path. Until this is called
+    /// (`root` is empty) their folders are whole paths.
+    mutating func findRoot(_ names: [String]) {
+        let known = Set(names)
+        var dirs: [String: Int] = [:]
+        for p in items { if let f = p.folder { dirs[f, default: 0] += 1 } }
+        // every folder says which place would give it one of the names; the real one suits most
+        var votes: [String: Int] = [:]
+        for d in dirs.keys {
+            for cut in d.indices where d[cut] == "/" && known.contains(String(d[d.index(after: cut)...])) {
+                votes[String(d[..<cut]), default: 0] += 1
+            }
+        }
+        if known.contains("") { for d in dirs.keys { votes[d, default: 0] += 1 } }
+        guard let best = votes.max(by: { ($0.value, $1.key.count) < ($1.value, $0.key.count) })?.key else {
+            root = "/"      // no folders to show
+            for i in items.indices { items[i].folder = nil }
+            return
+        }
+        root = "/" + best
+        for i in items.indices {
+            guard let f = items[i].folder else { continue }
+            items[i].folder = f == best ? "" : f.hasPrefix(best + "/") ? String(f.dropFirst(best.count + 1)) : nil
+        }
+    }
+
     // MARK: this phone's own changes
 
     /// Changed here a moment ago: until the server has surely heard of it, what it sends is older.

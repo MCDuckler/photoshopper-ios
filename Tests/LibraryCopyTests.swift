@@ -32,7 +32,16 @@ private final class FakeLibrary: LibraryRemote, @unchecked Sendable {
     private func line(_ c: String) throws { lock.lock(); calls.append(c); lock.unlock(); if !online { throw URLError(.notConnectedToInternet) } }
 
     func libraryID() async throws -> Int { try line("id"); return id }
-    func cameraRoot() async throws -> String { try line("root"); return "/lib" }
+    var root = "/lib"
+    func folders() async throws -> [Folder] {
+        try line("folders")
+        var n: [String: Int] = [:]
+        for p in all.values {
+            guard let path = p.path, path.hasPrefix(root + "/") else { continue }
+            n[path.dropFirst(root.count + 1).split(separator: "/").dropLast().joined(separator: "/"), default: 0] += 1
+        }
+        return n.map { Folder(path: $0.key, count: $0.value) }
+    }
     func photos(query: String, cursor: String?) async throws -> PhotoPage {
         try line("photos")
         let deleted = query.contains("deleted=only")
@@ -91,6 +100,28 @@ final class LibraryCopyTests: XCTestCase {
         XCTAssertEqual(store.folders, [Folder(path: "2025/trip", count: 1), Folder(path: "2026/day", count: 2)])
         XCTAssertEqual(ids(store, .folder("2025")), ["d"])
         XCTAssertEqual(ids(store, .folder("202")), [])
+    }
+
+    func testFindsTheCameraFolder() async {
+        func folders(_ root: String, _ paths: [String]) async -> [String] {
+            let s = FakeLibrary()
+            s.root = root
+            for (i, p) in paths.enumerated() { s.add(photo("p\(i)", nil, path: p)) }
+            let store = LibraryStore(db: LibraryDB(path: file()))
+            await store.sync(s)
+            XCTAssertEqual(store.copy.root, root)
+            // what comes later is filed the same way
+            s.add(photo("later", nil, path: root + "/new/x.arw"))
+            await store.sync(s)
+            XCTAssertEqual(store.copy["later"]?.folder, "new")
+            return (0..<paths.count).map { store.copy["p\($0)"]?.folder ?? "-" }
+        }
+        var got = await folders("/home/me/Pictures", ["/home/me/Pictures/a/b/1.arw", "/home/me/Pictures/b/1.arw", "/home/me/Pictures/1.arw", "/mnt/disk/b/1.arw"])
+        XCTAssertEqual(got, ["a/b", "b", "", "-"], "another disk's photos have no folder here")
+        got = await folders("/home/me/Pictures", ["/home/me/Pictures/1.arw", "/home/me/Pictures/2.arw"])
+        XCTAssertEqual(got, ["", ""])
+        got = await folders("/p", ["/p/2026/x/1.arw"])
+        XCTAssertEqual(got, ["2026/x"])
     }
 
     func testOpensFromDiskWithoutAServerAndThenOnlyAsksForChanges() async {
