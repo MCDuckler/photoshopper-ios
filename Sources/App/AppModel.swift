@@ -126,6 +126,8 @@ final class AppModel: ObservableObject {
         connected = kind != .offline
         if was != kind, kind != .offline { append(.info, "Route: \(kind.label)") }
         if was == .offline, kind != .offline { Task { await Outbox.shared.flush(); await BoardOutbox.shared.flush() } }
+        // home and remote are one library, but a new address may be another
+        if was != kind, kind != .offline { Task { await LibraryStore.shared.sync(verify: true) } }
     }
 
     /// A request on the live route failed at the network level: re-probe, at most every 5 s.

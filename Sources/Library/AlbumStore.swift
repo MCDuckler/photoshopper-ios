@@ -1,7 +1,8 @@
 import SwiftUI
+import Combine
 
-/// Albums, shared by the library, the review deck and the editor. Membership
-/// writes go through the outbox; the list itself is a plain GET.
+/// Albums, shared by the library, the review deck and the editor: the library copy's list, so it
+/// is there without a connection. Membership writes go through the outbox.
 @MainActor
 final class AlbumStore: ObservableObject {
     static let shared = AlbumStore()
@@ -9,52 +10,59 @@ final class AlbumStore: ObservableObject {
     @Published private(set) var albums: [Album] = []
     /// Most recently used first — the deck's drop targets start here.
     @Published private(set) var recent: [Int] = UserDefaults.standard.array(forKey: "recentAlbums") as? [Int] ?? []
+    private var bag: Set<AnyCancellable> = []
+
+    private init() {
+        let lib = LibraryStore.shared
+        albums = lib.copy.albums
+        lib.changed.sink { [weak self] in
+            // equal lists too: the RAW counts beside them may have changed
+            self?.albums = LibraryStore.shared.copy.albums
+        }.store(in: &bag)
+    }
 
     var last: Album? { recent.first.flatMap { id in albums.first { $0.id == id } } }
 
     /// Recent albums first, the rest in the server's order.
-    var ordered: [Album] {
-        let byID = Dictionary(albums.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+    var ordered: [Album] { sorted(albums) }
+
+    /// The same, without those that hold only JPEGs or videos: they would open empty here.
+    var browsable: [Album] { sorted(LibraryStore.shared.albums) }
+
+    private func sorted(_ list: [Album]) -> [Album] {
+        let byID = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let head = recent.compactMap { byID[$0] }
         let seen = Set(head.map(\.id))
-        return head + albums.filter { !seen.contains($0.id) }
+        return head + list.filter { !seen.contains($0.id) }
     }
 
+    /// How many RAWs it shows here; empty until the library's list is in.
+    func count(_ a: Album) -> String { LibraryStore.shared.count(a).map(String.init) ?? "" }
+
     func load(_ api: API?) async {
-        guard let api, let v = try? await api.albums() else { return }
-        albums = v
+        guard let api else { return await LibraryStore.shared.open() }
+        await LibraryStore.shared.refreshAlbums(api)
     }
 
     func create(_ name: String, api: API?) async throws -> Album {
         guard let api else { throw APIError.status(0, "Not connected") }
         let a = try await api.createAlbum(name)
-        albums.append(a)
+        LibraryStore.shared.addAlbum(a)
         return a
     }
 
     func add(_ album: Album, _ ids: [String]) {
         guard !ids.isEmpty else { return }
         Outbox.shared.albumAdd(album.id, ids)
-        bump(album.id, by: ids.count)
         use(album.id)
     }
 
     func remove(_ album: Album, _ ids: [String]) {
         guard !ids.isEmpty else { return }
         Outbox.shared.albumRemove(album.id, ids)
-        bump(album.id, by: -ids.count)
     }
 
-    private func bump(_ id: Int, by n: Int) {
-        if let i = albums.firstIndex(where: { $0.id == id }) {
-            let a = albums[i]
-            albums[i] = Album(id: a.id, name: a.name, count: max(0, a.count + n), published: a.published, order_mode: a.order_mode)
-        }
-    }
-
-    func setOrder(_ id: Int, _ mode: String?) {
-        if let i = albums.firstIndex(where: { $0.id == id }) { albums[i].order_mode = mode }
-    }
+    func setOrder(_ id: Int, _ mode: String?, members: [String]) { LibraryStore.shared.setOrder(id, mode, members: members) }
 
     private func use(_ id: Int) {
         recent.removeAll { $0 == id }
@@ -114,7 +122,7 @@ struct AlbumPicker: View {
                                     .frame(width: 22)
                                 Text(a.name).foregroundStyle(.primary)
                                 Spacer()
-                                Text("\(a.count)").foregroundStyle(.secondary).monospacedDigit()
+                                Text(store.count(a)).foregroundStyle(.secondary).monospacedDigit()
                             }
                         }
                     }

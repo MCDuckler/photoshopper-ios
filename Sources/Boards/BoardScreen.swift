@@ -36,7 +36,7 @@ struct BoardScreen: View {
         }
         .task {
             await s.open()
-            await viewerLib.loadMeta(app.api)
+            await LibraryStore.shared.open()
         }
         .onDisappear { s.saveCache(); Task { await BoardOutbox.shared.flush() } }
         .onChange(of: s.gone) { _, g in if g { dismiss() } }

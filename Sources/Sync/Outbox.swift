@@ -64,6 +64,14 @@ final class Outbox: ObservableObject {
         pending = ops.count
     }
 
+    /// Ratings the server hasn't taken yet, oldest first.
+    var unsentRatings: [(ids: [String], rating: Int, ts: Double)] {
+        ops.compactMap { o in
+            guard o.op == "rating", let r = o.rating else { return nil }
+            return (o.photo_ids ?? o.photo_id.map { [$0] } ?? [], r, o.ts)
+        }
+    }
+
     // MARK: writes
 
     func rate(_ ids: [String], _ rating: Int) {
@@ -116,6 +124,10 @@ final class Outbox: ObservableObject {
             do {
                 let r = try await api.ops(batch)
                 let done = Set(r.results.compactMap(\.client_op_id))
+                // something newer was there: what the library has counts, not what we show
+                let refused = Set(r.results.filter { $0.applied == false }.compactMap(\.client_op_id))
+                let beaten = batch.filter { refused.contains($0.client_op_id) }.flatMap { $0.photo_ids ?? $0.photo_id.map { [$0] } ?? [] }
+                if !beaten.isEmpty { Task { await LibraryStore.shared.ask(beaten, api) } }
                 ops.removeAll { done.contains($0.client_op_id) }
                 lastError = nil
                 save()

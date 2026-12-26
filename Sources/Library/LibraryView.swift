@@ -14,7 +14,6 @@ struct LibraryView: View {
     @State private var showScopes = false
     @State private var viewer: ViewerTarget?
     @State private var toast: String?
-    @State private var pinchBase: CGFloat = 120
     @State private var showAlbumPicker = false
     @State private var presets: [Preset] = []
     @State private var exporting: String?
@@ -30,30 +29,29 @@ struct LibraryView: View {
     @ObservedObject private var imports = ImportEngine.shared
     @ObservedObject private var cams = CameraBrowser.shared
     @ObservedObject private var films = FilmCatalog.shared
-    private let gap: CGFloat = 6
+    @ObservedObject private var store = LibraryStore.shared
 
     var body: some View {
         NavigationStack {
+            // the bars above and below count as safe area here, so the grid knows what covers it
             GeometryReader { geo in
-                ScrollView {
-                    grid(width: geo.size.width - 24)
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, lib.selecting ? 120 : 24)
-                }
-                .refreshable { await lib.reload(app.api); await lib.loadMeta(app.api) }
-                .overlay { overlayState }
-                .gesture(MagnificationGesture()
-                    .onChanged { v in lib.rowHeight = min(320, max(70, pinchBase * v)) }
-                    .onEnded { _ in pinchBase = lib.rowHeight })
+                PhotoGrid(lib: lib, api: app.api, order: lib.order, revision: lib.revision,
+                          place: .init(scope: lib.scope, sort: lib.sort, search: lib.search),
+                          selecting: lib.selecting, selected: lib.selected, phone: lib.phoneIDs, rowHeight: lib.rowHeight,
+                          insets: UIEdgeInsets(top: geo.safeAreaInsets.top, left: geo.safeAreaInsets.leading,
+                                               bottom: geo.safeAreaInsets.bottom, right: geo.safeAreaInsets.trailing),
+                          open: { id in if let i = lib.items.firstIndex(where: { $0.id == id }) { viewer = ViewerTarget(id: i) } },
+                          refresh: { await store.sync(verify: true) })
+                    .ignoresSafeArea()
             }
+            .overlay { overlayState }
+            .toolbarBackground(.visible, for: .navigationBar, .tabBar)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
             .safeAreaInset(edge: .bottom) { if lib.selecting { selectionBar } }
             .sheet(isPresented: $showScopes) {
-                ScopeSheet(scope: $lib.scope, folders: lib.folders, phoneCount: lib.phoneIDs.count,
-                           onReview: { sc in showScopes = false; app.startReview(scope: sc, filter: .any) }) {
+                ScopeSheet(scope: $lib.scope, onReview: { sc in showScopes = false; app.startReview(scope: sc, filter: .any) }) {
                     showScopes = false
-                    Task { await lib.reload(app.api) }
                 }
             }
             .sheet(item: $shareFiles) { b in ShareSheet(items: b.urls).ignoresSafeArea() }
@@ -76,7 +74,7 @@ struct LibraryView: View {
                 }
             } message: { Text("They leave the library. The files stay in the computer's trash until it's emptied.") }
             .task { await films.load(app.api) }
-            .searchable(text: $lib.search.text, placement: .toolbar, prompt: "Name, caption, keyword, lens…")
+            .searchable(text: $lib.search.text, placement: .navigationBarDrawer(displayMode: .always), prompt: "Name, caption, keyword, lens…")
             .safeAreaInset(edge: .top) { if !lib.selecting { VStack(spacing: 0) { boardBar; searchChips } } }
             .sheet(isPresented: $showDates) { DateRangeSheet(search: $lib.search) }
             .sheet(isPresented: Binding(get: { denoising != nil }, set: { if !$0 { denoising = nil } })) {
@@ -88,7 +86,7 @@ struct LibraryView: View {
                 lib.endSelection()
                 lib.scope = s
                 app.libraryScope = nil
-                Task { await lib.reload(app.api) }
+                Task { await store.sync() }
             }
             .safeAreaInset(edge: .top) {
                 if !cams.sources.isEmpty && !imports.active && !lib.selecting {
@@ -106,7 +104,7 @@ struct LibraryView: View {
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: .p3kImported)) { _ in
-                Task { await lib.reload(app.api) }
+                Task { await store.sync() }
             }
             .onChange(of: imports.notice) { _, n in if let n { flash(n); imports.notice = nil } }
             .sheet(item: $boardPick) { b in
@@ -131,7 +129,7 @@ struct LibraryView: View {
             }
         }
         .task {
-            if lib.items.isEmpty { await lib.loadMeta(app.api); await lib.reload(app.api) }
+            await store.sync()
             if presets.isEmpty, let p = try? await app.api?.presets() { presets = p }
         }
         .confirmationDialog("Reset edits?", isPresented: $confirmClear, titleVisibility: .visible) {
@@ -139,52 +137,23 @@ struct LibraryView: View {
         } message: { Text("Removes every adjustment from the selected photos.") }
     }
 
-    // MARK: grid
-
-    @ViewBuilder private func grid(width: CGFloat) -> some View {
-        let sections = width > 0 ? lib.sections(width: width, gap: gap) : []
-        LazyVStack(alignment: .leading, spacing: gap, pinnedViews: [.sectionHeaders]) {
-            ForEach(sections) { sec in
-                Section {
-                    ForEach(sec.rows) { row in
-                        HStack(spacing: gap) {
-                            ForEach(row.cells) { cell in
-                                PhotoCell(item: cell.item, api: app.api,
-                                          onPhone: lib.phoneIDs.contains(cell.item.id),
-                                          selecting: lib.selecting,
-                                          selected: lib.selected.contains(cell.item.id))
-                                    .frame(width: cell.w, height: row.height)
-                                    .contentShape(Rectangle())
-                                    .onTapGesture {
-                                        if lib.selecting { lib.toggle(cell.item.id) }
-                                        else if let i = lib.items.firstIndex(where: { $0.id == cell.item.id }) { viewer = ViewerTarget(id: i) }
-                                    }
-                                    .onLongPressGesture(minimumDuration: 0.35) {
-                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                        lib.toggle(cell.item.id)
-                                    }
-                            }
-                        }
-                    }
-                } header: {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(LibraryModel.monthTitle(sec.key)).font(.custom("Helvetica Neue", size: 11).weight(.bold)).tracking(1.6)
-                        Text("\(sec.count)").font(.custom("Helvetica Neue", size: 11)).foregroundStyle(.secondary)
-                        Spacer()
-                    }
-                    .padding(.vertical, 10)
-                    .background(Color(uiColor: .systemBackground).opacity(0.94))
-                }
-            }
-        }
-    }
+    // MARK: state
 
     @ViewBuilder private var overlayState: some View {
         if lib.items.isEmpty {
             VStack(spacing: 12) {
-                if lib.loading { ProgressView() }
-                else if let e = lib.error { Theme.meta(e).multilineTextAlignment(.center) }
-                else { Star().fill(Theme.red).frame(width: 18, height: 18); Theme.meta("No photos here.") }
+                if store.state == .ready {
+                    Star().fill(Theme.red).frame(width: 18, height: 18)
+                    Theme.meta(lib.filter == .any && lib.search.isEmpty ? "No RAW photos here." : "No photo here matches the filter.")
+                    if lib.filter != .any || !lib.search.isEmpty {
+                        TextButton(title: "Clear Filter") { lib.filter = .any; lib.search = LibrarySearch() }
+                    }
+                } else if let e = store.error {
+                    Theme.meta(e).multilineTextAlignment(.center)
+                    TextButton(title: "Try Again") { Task { await app.probe(); await store.sync(verify: true) } }
+                } else {
+                    ProgressView()
+                }
             }.padding(40)
         }
     }
@@ -275,6 +244,13 @@ struct LibraryView: View {
         return "\(a) – \(b)"
     }
 
+    private var subtitle: String {
+        if case .loading(let n) = store.state { return "loading… \(n)" }
+        let n = "\(lib.items.count.formatted()) RAW photo\(lib.items.count == 1 ? "" : "s")"
+        guard app.route == .offline || store.error != nil, let at = store.syncedAt else { return n }
+        return "\(n) · offline, as of \(at.formatted(date: Calendar.current.isDateInToday(at) ? .omitted : .abbreviated, time: .shortened))"
+    }
+
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .principal) {
             Button { showScopes = true } label: {
@@ -283,7 +259,7 @@ struct LibraryView: View {
                         Text(lib.scope.title.uppercased()).font(.custom("Helvetica Neue", size: 12).weight(.bold)).tracking(1.4).lineLimit(1)
                         Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
                     }
-                    Text(lib.loading ? "loading… \(lib.items.count)" : "\(lib.items.count) photos")
+                    Text(subtitle)
                         .font(.custom("Helvetica Neue", size: 10)).foregroundStyle(.secondary)
                 }
             }
@@ -294,7 +270,7 @@ struct LibraryView: View {
                 Picker("Rating", selection: $lib.filter) {
                     ForEach(RatingFilter.allCases) { Text($0.rawValue).tag($0) }
                 }
-                Picker("Sort", selection: Binding(get: { lib.sort }, set: { lib.sort = $0; Task { await lib.reload(app.api) } })) {
+                Picker("Sort", selection: $lib.sort) {
                     ForEach(SortOrder.allCases) { Text($0.label).tag($0) }
                 }
                 Divider()
@@ -302,7 +278,6 @@ struct LibraryView: View {
             } label: {
                 Image(systemName: lib.filter == .any && lib.search.isEmpty ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
             }
-            .onChange(of: lib.filter) { _, _ in Task { await lib.reload(app.api) } }
         }
         ToolbarItem(placement: .topBarTrailing) {
             Button { showImport = true } label: {
@@ -556,45 +531,12 @@ struct LibraryView: View {
     }
 }
 
-struct PhotoCell: View {
-    let item: PhotoItem
-    let api: API?
-    let onPhone: Bool
-    let selecting: Bool
-    let selected: Bool
-
-    var body: some View {
-        RemoteImage(request: api?.thumb(item))
-            .opacity(item.rating < 0 ? 0.35 : 1)
-            .overlay(alignment: .bottomLeading) {
-                if item.rating > 0 {
-                    Text(String(repeating: "★", count: item.rating)).font(.system(size: 8)).foregroundStyle(.white)
-                        .shadow(color: .black.opacity(0.6), radius: 1).padding(4)
-                }
-            }
-            .overlay(alignment: .bottomTrailing) {
-                if onPhone {
-                    PhoneBadge(id: item.id)
-                }
-            }
-            .overlay(alignment: .topLeading) {
-                if selecting {
-                    Star().fill(selected ? Theme.red : Color.clear)
-                        .overlay(Star().stroke(selected ? Theme.red : .white, lineWidth: 1.4))
-                        .frame(width: 18, height: 18).shadow(color: .black.opacity(0.4), radius: 1).padding(6)
-                }
-            }
-            .overlay { if selected { Rectangle().stroke(Theme.red, lineWidth: 3) } }
-    }
-}
-
 struct ScopeSheet: View {
     @Binding var scope: Scope
-    let folders: [Folder]
-    let phoneCount: Int?
     var onReview: ((Scope) -> Void)? = nil
     let done: () -> Void
     @ObservedObject private var albums = AlbumStore.shared
+    private var library: LibraryStore { .shared }
     @State private var naming = false
     @State private var newName = ""
     @State private var renaming: Album?
@@ -607,15 +549,15 @@ struct ScopeSheet: View {
                 if let error { Text(error).foregroundStyle(Theme.red) }
                 Section {
                     row("All photos", count: nil, on: scope == .all) { scope = .all }
-                    row("On the phone", count: phoneCount, on: scope == .phone, icon: "iphone") { scope = .phone }
+                    row("On the phone", count: String(library.copy.phone.count), on: scope == .phone, icon: "iphone") { scope = .phone }
                     row("Favourites", count: nil, on: scope == .favorites, icon: "heart.fill") { scope = .favorites }
                     NavigationLink { GalleriesView().environmentObject(AppModel.shared) } label: {
                         Label("Galleries", systemImage: "globe").foregroundStyle(.primary)
                     }
                 }
                 Section {
-                    ForEach(albums.ordered) { a in
-                        row(a.name, count: a.count, on: scope == .album(a.id, a.name), icon: (a.published ?? 0) > 0 ? "globe" : nil) { scope = .album(a.id, a.name) }
+                    ForEach(albums.browsable) { a in
+                        row(a.name, count: albums.count(a), on: scope == .album(a.id, a.name), icon: (a.published ?? 0) > 0 ? "globe" : nil) { scope = .album(a.id, a.name) }
                             .contextMenu { albumMenu(a) }
                             .swipeActions(edge: .trailing) {
                                 Button(role: .destructive) { deleting = a } label: { Label("Delete", systemImage: "trash") }
@@ -642,10 +584,10 @@ struct ScopeSheet: View {
                     }
                     row("Recently Deleted", count: nil, on: scope == .deleted, icon: "trash") { scope = .deleted }
                 }
-                if !folders.isEmpty {
+                if !library.folders.isEmpty {
                     Section("Folders") {
-                        ForEach(folders) { f in
-                            row(f.path.isEmpty ? "Pictures" : f.path, count: f.count, on: scope == .folder(f.path)) { scope = .folder(f.path) }
+                        ForEach(library.folders) { f in
+                            row(f.path.isEmpty ? "Pictures" : f.path, count: String(f.count), on: scope == .folder(f.path)) { scope = .folder(f.path) }
                         }
                     }
                 }
@@ -705,13 +647,13 @@ struct ScopeSheet: View {
         } catch { self.error = error.localizedDescription }
     }
 
-    private func row(_ title: String, count: Int?, on: Bool, icon: String? = nil, _ pick: @escaping () -> Void) -> some View {
+    private func row(_ title: String, count: String?, on: Bool, icon: String? = nil, _ pick: @escaping () -> Void) -> some View {
         Button { pick(); done() } label: {
             HStack {
                 if let icon { Image(systemName: icon).foregroundStyle(Theme.red).font(.system(size: 12)) }
                 Text(title).foregroundStyle(on ? Theme.red : .primary)
                 Spacer()
-                if let count { Text("\(count)").foregroundStyle(.secondary).font(.custom("Helvetica Neue", size: 12)) }
+                if let count { Text(count).foregroundStyle(.secondary).font(.custom("Helvetica Neue", size: 12)) }
             }
         }
     }

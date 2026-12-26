@@ -2,15 +2,6 @@ import Foundation
 import Combine
 import LocalAuthentication
 
-/// One change-log row from `/api/events` (`change` events).
-struct ChangeRow: Decodable {
-    let seq: Int
-    let kind: String
-    let photo_id: String?
-    let album_id: Int?
-    let payload: JSONValue?
-}
-
 /// What the library should do about a burst of changes.
 struct LiveBatch {
     var ids: Set<String> = []
@@ -28,8 +19,8 @@ struct LiveBatch {
     var phone = false
 }
 
-/// The server's live feed (SSE). Change rows are batched (½ s) and handed to the
-/// library, which refreshes just those photos; adds/resyncs reload the list. Resumes
+/// The server's live feed (SSE). Change rows are batched (½ s); the library then reads the
+/// change log itself (`LibraryStore`), boards and the phone sync take what is theirs. Resumes
 /// with Last-Event-ID after a drop or a home ↔ remote switch.
 @MainActor
 final class LiveEvents: ObservableObject {
@@ -100,7 +91,10 @@ final class LiveEvents: ObservableObject {
         switch event {
         case "hello":
             struct Hello: Decodable { let head: Int }
-            if lastSeq == nil, let h = try? JSONDecoder().decode(Hello.self, from: data) { lastSeq = h.head }
+            guard let h = try? JSONDecoder().decode(Hello.self, from: data) else { return }
+            if lastSeq == nil { lastSeq = h.head }
+            // connected (again): the library may have moved on meanwhile
+            if h.head != LibraryStore.shared.copy.seq { Task { await LibraryStore.shared.sync(verify: true) } }
         case "change":
             guard let c = try? JSONDecoder().decode(ChangeRow.self, from: data) else { return }
             lastSeq = max(lastSeq ?? 0, c.seq)

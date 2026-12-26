@@ -14,7 +14,7 @@ struct PhotoInfoSheet: View {
     @State private var saving = false
     @State private var error: String?
 
-    private var item: PhotoItem? { lib.items.first { $0.id == id } }
+    private var item: PhotoItem? { lib.photo(id) }
 
     var body: some View {
         NavigationStack {

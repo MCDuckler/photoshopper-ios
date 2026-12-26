@@ -1,0 +1,258 @@
+import XCTest
+
+private func photo(_ id: String, _ dt: String?, rating: Int = 0, kind: String = "raw", pair: String? = nil, path: String? = nil, hidden: Bool = false) -> PhotoItem {
+    PhotoItem(id: id, filename: id.uppercased() + ".ARW", w: 6000, h: 4000, capture_dt: dt, rating: rating, has_edit: false, edited_at: nil,
+              camera: "ILCE-7M3", favorite: false, hidden: hidden, deleted_at: nil, film: nil, lens: "35mm", focal_mm: 35, fnumber: 1.8,
+              exposure: "1/200", iso: 100, caption: nil, keywords: nil, kind: kind, pair_id: pair, path: path ?? "/lib/2026/day/\(id).arw")
+}
+
+private func row(_ seq: Int, _ kind: String, _ photo: String? = nil, album: Int? = nil, _ payload: [String: JSONValue] = [:], ts: Double = 0, origin: String? = nil) -> ChangeRow {
+    ChangeRow(seq: seq, ts: ts, kind: kind, photo_id: photo, album_id: album, payload: .object(payload), origin: origin)
+}
+
+/// A server with a change log. Every write goes through `log`.
+private final class FakeLibrary: LibraryRemote, @unchecked Sendable {
+    var id = 7
+    var all: [String: PhotoItem] = [:]
+    var log: [ChangeRow] = []
+    var albumRows: [Album] = []
+    var inAlbum: [Int: [String]] = [:]
+    var phone: Set<String> = []
+    var online = true
+    var calls: [String] = []
+    var pageSize = 2
+    var onPage: (() -> Void)?
+
+    func add(_ p: PhotoItem) { all[p.id] = p; record("photo_add", p.id) }
+    func record(_ kind: String, _ photo: String? = nil, album: Int? = nil, _ payload: [String: JSONValue] = [:], ts: Double = 1e12, origin: String? = nil) {
+        log.append(row((log.last?.seq ?? 0) + 1, kind, photo, album: album, payload, ts: ts, origin: origin))
+    }
+    private let lock = NSLock()
+    /// (albums and members are asked for side by side)
+    private func line(_ c: String) throws { lock.lock(); calls.append(c); lock.unlock(); if !online { throw URLError(.notConnectedToInternet) } }
+
+    func libraryID() async throws -> Int { try line("id"); return id }
+    func cameraRoot() async throws -> String { try line("root"); return "/lib" }
+    func photos(query: String, cursor: String?) async throws -> PhotoPage {
+        try line("photos")
+        let deleted = query.contains("deleted=only")
+        let list = all.values.filter { $0.kind == "raw" && ($0.deleted_at != nil) == deleted }.sorted(by: PhotoItem.newer)
+        let from = cursor.flatMap(Int.init) ?? 0, to = min(list.count, from + pageSize)
+        let page = PhotoPage(next_cursor: to < list.count ? String(to) : nil, items: Array(list[from..<to]))
+        onPage?()
+        return page
+    }
+    func items(_ ids: [String]) async throws -> [PhotoItem] { try line("items \(ids.count)"); return ids.compactMap { all[$0] } }
+    func changes(since: Int, limit: Int) async throws -> ChangePage {
+        try line("changes")
+        let rows = log.filter { $0.seq > since }
+        return ChangePage(items: Array(rows.prefix(limit)), head: log.last?.seq ?? 0, more: rows.count > limit)
+    }
+    func albums() async throws -> [Album] { try line("albums"); return albumRows.map { var a = $0; a.count = inAlbum[a.id]?.count ?? 0; return a } }
+    func members(_ album: Int) async throws -> [String] { try line("members"); return inAlbum[album] ?? [] }
+    func phoneIDs() async throws -> Set<String> { try line("phone"); return phone }
+}
+
+private func album(_ id: Int, _ name: String, _ mode: String = "date") -> Album { Album(id: id, name: name, count: 0, published: 0, order_mode: mode) }
+
+@MainActor
+final class LibraryCopyTests: XCTestCase {
+    private func file() -> String { FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".sqlite").path }
+
+    private func server() -> FakeLibrary {
+        let s = FakeLibrary()
+        s.add(photo("a", "2026:06:14 10:00:00", rating: 3))
+        s.add(photo("b", "2026:06:14 09:00:00"))
+        s.add(photo("c", "2026:05:01 09:00:00", rating: -1))
+        s.add(photo("d", "2025:01:01 09:00:00", path: "/lib/2025/trip/d.arw"))
+        s.add(photo("e", nil, path: "/lib/e.arw", hidden: true))
+        s.add(photo("j", "2026:06:14 09:00:00", kind: "image", path: "/lib/2025/web/j.jpg"))
+        s.albumRows = [album(1, "Mixed"), album(2, "Only JPEG"), album(3, "Empty"), album(4, "By hand", "manual")]
+        s.inAlbum = [1: ["d", "j", "c", "a"], 2: ["j"], 3: [], 4: ["d", "a", "b"]]
+        return s
+    }
+
+    private func ids(_ s: LibraryStore, _ scope: Scope, _ f: RatingFilter = .any, _ o: SortOrder = .newest) -> [String] { s.copy.list(scope, f, o).map(\.id) }
+
+    func testFirstLoadCountsOnlyRAW() async {
+        let s = server(), store = LibraryStore(db: LibraryDB(path: file()))
+        await store.sync(s)
+        XCTAssertNil(store.error)
+        XCTAssertEqual(store.state, .ready)
+        XCTAssertEqual(ids(store, .all), ["a", "b", "d"])
+        XCTAssertEqual(ids(store, .all, .rejected), ["c"])
+        XCTAssertEqual(ids(store, .hidden), ["e"])
+        XCTAssertEqual(ids(store, .all, .any, .oldest), ["d", "b", "a"])
+        XCTAssertEqual(ids(store, .album(1, "")), ["a", "d"])
+        XCTAssertEqual(ids(store, .album(4, "")), ["d", "a", "b"], "an order made by hand stays")
+        // the album with only a JPEG is left out, the empty one is there to be filled
+        XCTAssertEqual(store.albums.map(\.id), [1, 3, 4])
+        XCTAssertEqual(store.count(store.albums[0]), 2)
+        XCTAssertEqual(store.folders, [Folder(path: "2025/trip", count: 1), Folder(path: "2026/day", count: 2)])
+        XCTAssertEqual(ids(store, .folder("2025")), ["d"])
+        XCTAssertEqual(ids(store, .folder("202")), [])
+    }
+
+    func testOpensFromDiskWithoutAServerAndThenOnlyAsksForChanges() async {
+        let s = server(), path = file()
+        let first = LibraryStore(db: LibraryDB(path: path))
+        await first.sync(s)
+        await first.written()
+
+        s.online = false
+        let store = LibraryStore(db: LibraryDB(path: path))
+        await store.sync(s)
+        XCTAssertNotNil(store.error)
+        XCTAssertEqual(store.state, .ready)
+        XCTAssertEqual(ids(store, .all), ["a", "b", "d"])
+        XCTAssertEqual(store.count(store.albums[0]), 2)
+        XCTAssertEqual(store.copy["a"], first.copy["a"])
+
+        s.online = true
+        s.calls = []
+        s.all["b"]?.rating = 5
+        s.record("rating", "b", ["rating": .number(5)])
+        s.record("rating", "j", ["rating": .number(5)])      // a JPEG: not ours
+        s.add(photo("n", "2026:07:01 09:00:00"))
+        s.all["d"] = nil
+        s.record("photo_remove", "d")
+        s.inAlbum[2] = ["j", "n"]
+        s.record("album_add", "n", album: 2)
+        await store.sync(s)
+        XCTAssertNil(store.error)
+        XCTAssertEqual(ids(store, .all), ["n", "a", "b"])
+        XCTAssertEqual(store.copy["b"]?.rating, 5)
+        XCTAssertEqual(store.albums.map(\.id), [1, 2, 3, 4], "it holds a RAW now")
+        XCTAssertFalse(s.calls.contains("photos"), "no full list again: \(s.calls)")
+        XCTAssertTrue(s.calls.contains("items 1"))
+
+        await store.written()
+        let again = LibraryDB(path: path).load()!.copy
+        XCTAssertEqual(again.items, store.copy.items)
+        XCTAssertEqual(again.seq, store.copy.seq)
+        XCTAssertEqual(again.members, store.copy.members)
+    }
+
+    func testChangesDuringTheFirstLoadAreNotLost() async {
+        let s = server(), store = LibraryStore(db: LibraryDB(path: file()))
+        var once = false
+        s.onPage = { [s] in
+            guard !once else { return }
+            once = true
+            s.all["a"]?.rating = 1
+            s.record("rating", "a", ["rating": .number(1)])
+            s.add(photo("z", "2027:01:01 00:00:00"))
+        }
+        await store.sync(s)
+        XCTAssertEqual(ids(store, .all).first, "z")
+        XCTAssertEqual(store.copy["a"]?.rating, 1)
+    }
+
+    func testOwnRatingIsNotUndoneByOlderNews() async {
+        let s = server(), store = LibraryStore(db: LibraryDB(path: file()))
+        store.own = "me"
+        await store.sync(s)
+        store.rate(["a"], 3)
+        store.rate(["a"], 5)
+        // the server has only told back the first of the two
+        s.all["a"]?.rating = 3
+        s.record("rating", "a", ["rating": .number(3)], origin: "me")
+        s.record("photo_update", "a")
+        await store.sync(s)
+        XCTAssertEqual(store.copy["a"]?.rating, 5)
+        // made elsewhere, later: that wins
+        s.all["a"]?.rating = 1
+        s.record("rating", "a", ["rating": .number(1)], ts: 2e12, origin: "desk")
+        await store.sync(s)
+        XCTAssertEqual(store.copy["a"]?.rating, 1)
+    }
+
+    func testRatingWaitingToBeSentSurvivesARestart() async {
+        let s = server(), path = file()
+        let first = LibraryStore(db: LibraryDB(path: path))
+        await first.sync(s)
+        await first.written()
+        let store = LibraryStore(db: LibraryDB(path: path))
+        store.unsent = { [(["b"], 4, Date().timeIntervalSince1970)] }
+        s.record("photo_update", "b")
+        await store.sync(s)
+        XCTAssertEqual(store.copy["b"]?.rating, 4)
+    }
+
+    func testTrashAndAlbumsHereAtOnce() async {
+        let s = server(), store = LibraryStore(db: LibraryDB(path: file()))
+        await store.sync(s)
+        store.deleted(["a"], at: 5)
+        XCTAssertEqual(ids(store, .deleted), ["a"])
+        XCTAssertEqual(store.count(store.copy.albums[0]), 1)
+        store.file(3, ["b", "b"], added: true)
+        XCTAssertEqual(ids(store, .album(3, "")), ["b"])
+        store.file(3, ["b"], added: false)
+        XCTAssertEqual(store.copy.albums[2].count, 0)
+    }
+
+    func testAnotherLibraryStartsOver() async {
+        let s = server(), path = file()
+        let store = LibraryStore(db: LibraryDB(path: path))
+        await store.sync(s)
+        let other = FakeLibrary()
+        other.id = 8
+        other.add(photo("x", "2026:06:14 10:00:00"))
+        await store.sync(other, verify: true)
+        XCTAssertEqual(ids(store, .all), ["x"])
+        XCTAssertTrue(store.albums.isEmpty)
+    }
+
+    func testALogPutBackStartsOver() async {
+        let s = server(), store = LibraryStore(db: LibraryDB(path: file()))
+        await store.sync(s)
+        s.log = [row(1, "photo_add", "a")]       // the library was restored from a backup
+        s.all = ["a": s.all["a"]!]
+        await store.sync(s)
+        XCTAssertNil(store.error)
+        XCTAssertEqual(ids(store, .all), ["a"])
+        XCTAssertEqual(store.copy.seq, 1)
+        XCTAssertEqual(store.state, .ready)
+    }
+
+    func testSearchAndFilters() async {
+        let s = server(), store = LibraryStore(db: LibraryDB(path: file()))
+        await store.sync(s)
+        XCTAssertEqual(store.copy.list(.all, .any, .newest, LibrarySearch(text: "b.arw 35MM")).map(\.id), ["b"])
+        XCTAssertEqual(store.copy.list(.all, .three).map(\.id), ["a"])
+        XCTAssertEqual(store.copy.list(.all, .unrated, .name).map(\.id), ["b", "d"])
+    }
+}
+
+final class GridLayoutTests: XCTestCase {
+    func testRowsFillTheWidthInOrder() {
+        let a: [CGFloat] = (0..<500).map { [1.5, 0.67, 1.5, 1.78, 1, 8, 0][$0 % 7] }
+        let g = GridLayout(aspects: a, keys: [("2026:06", 200), ("2026:05", 1), ("2026:04", 299)], width: 375, target: 120)
+        XCTAssertEqual(g.count, 500)
+        XCTAssertEqual(g.sections.map(\.items), [0..<200, 200..<201, 201..<500])
+        var end = 0
+        for r in g.rows {
+            XCTAssertEqual(r.items.lowerBound, end); end = r.items.upperBound
+            let last = g.frame(end - 1)
+            XCTAssertLessThanOrEqual(last.maxX, 363.01)
+            XCTAssertGreaterThan(last.width, 0)
+            for i in r.items.dropFirst() { XCTAssertEqual(g.frame(i).minX, g.frame(i - 1).maxX + 6, accuracy: 0.01) }
+        }
+        // every full row ends at the right edge
+        for s in g.sections { for r in g.rows[s.rows].dropLast() { XCTAssertEqual(g.frame(r.items.upperBound - 1).maxX, 363, accuracy: 0.01) } }
+    }
+
+    func testFindsPlaces() {
+        let g = GridLayout(aspects: Array(repeating: 1.5, count: 1000), keys: [("a", 400), ("b", 600)], width: 375, target: 120)
+        let f = g.frame(777)
+        XCTAssertEqual(g.item(at: CGPoint(x: f.midX, y: f.midY)), 777)
+        XCTAssertNil(g.item(at: CGPoint(x: 1, y: f.midY)))
+        XCTAssertEqual(g.section(of: 399), 0)
+        XCTAssertEqual(g.section(of: 400), 1)
+        let r = g.rows(from: f.minY + 1, to: f.minY + 2)
+        XCTAssertEqual(r.count, 1)
+        XCTAssertTrue(g.rows[r.lowerBound].items.contains(777))
+        XCTAssertEqual(g.sections(from: 0, to: g.height).count, 2)
+        XCTAssertEqual(GridLayout(aspects: [], keys: [], width: 375, target: 120).height, 0)
+    }
+}

@@ -26,7 +26,6 @@ struct ReviewView: View {
     @State private var burst = BurstToken()
     @State private var toast: String?
     @State private var showScopes = false
-    @State private var folders: [Folder] = []
     @State private var picker: PickerTarget?
     @State private var naming: String?
     @State private var newName = ""
@@ -62,7 +61,7 @@ struct ReviewView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
             .sheet(isPresented: $showScopes) {
-                ScopeSheet(scope: $deck.scope, folders: folders, phoneCount: nil, onReview: nil) {
+                ScopeSheet(scope: $deck.scope, onReview: nil) {
                     showScopes = false
                     Task { await deck.reload(app.api) }
                 }
@@ -86,7 +85,6 @@ struct ReviewView: View {
             await albums.load(app.api)
             await deck.reload(app.api)
             prefetch()
-            if let f = try? await app.api?.folders() { folders = f }
         }
         .onChange(of: app.reviewRequest) { _, r in
             guard let r else { return }
@@ -571,7 +569,7 @@ struct ReviewView: View {
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 8)], spacing: 8) {
                 ForEach(trayAlbums) { a in
-                    DropChip(target: .album(a.id), title: a.name, detail: "\(a.count)", icon: a.id == albums.last?.id ? "star.fill" : nil, hot: hot == .album(a.id))
+                    DropChip(target: .album(a.id), title: a.name, detail: albums.count(a), icon: a.id == albums.last?.id ? "star.fill" : nil, hot: hot == .album(a.id))
                 }
                 DropChip(target: .new, title: "New album", detail: nil, icon: "plus", hot: hot == .new)
                 if albums.albums.count > trayAlbums.count {

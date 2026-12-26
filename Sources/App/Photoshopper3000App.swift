@@ -27,6 +27,7 @@ struct Photoshopper3000App: App {
         BackgroundSync.register()
         SyncController.registerContinued()
         Task { @MainActor in _ = ImportEngine.shared }
+        Task { @MainActor in await LibraryStore.shared.open() }
     }
 
     var body: some Scene {
@@ -45,7 +46,7 @@ struct Photoshopper3000App: App {
                 LiveEvents.shared.start()
                 Task { await model.probe(); SyncController.shared.resumeIfNeeded(opened: true) }
                 Task { await model.checkForUpdate() }
-                Task { await Outbox.shared.flush(); await BoardOutbox.shared.flush() }
+                Task { await Outbox.shared.flush(); await BoardOutbox.shared.flush(); await LibraryStore.shared.sync(verify: true) }
             case .background:
                 LiveEvents.shared.stop()
                 BackgroundSync.schedule()

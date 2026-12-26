@@ -675,7 +675,7 @@ final class BoardSession: ObservableObject {
     private func took(_ o: AlbumOrder, _ album: Int) {
         orderMode = o.order_mode
         members = o.members
-        AlbumStore.shared.setOrder(album, o.order_mode)
+        AlbumStore.shared.setOrder(album, o.order_mode, members: o.members)
     }
 
     /// What making albums from the titled frames (or the selected ones) would do. Nothing
@@ -795,7 +795,7 @@ final class BoardSession: ObservableObject {
     func matches(_ it: BoardItem, _ query: String) -> Bool {
         var s = LibrarySearch()
         s.text = query
-        if let p = it.photo_id.flatMap({ photos[$0] }), s.matches(p) { return true }
+        if let p = it.photo_id.flatMap({ photos[$0] }), s.matcher()(p) { return true }
         return label(it).localizedCaseInsensitiveContains(query)
     }
 }

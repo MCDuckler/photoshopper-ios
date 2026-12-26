@@ -4,7 +4,10 @@ import SwiftUI
 struct PhotoViewer: View {
     @EnvironmentObject var app: AppModel
     @ObservedObject var lib: LibraryModel
-    @State var index: Int
+    @State private var index: Int
+    /// The list as it was when this opened: photos rated out of the filter or added meanwhile
+    /// don't move the one on screen.
+    @State private var ids: [String]
     let flash: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var drag: CGSize = .zero
@@ -16,7 +19,23 @@ struct PhotoViewer: View {
     @State private var denoise: PickerTarget?
     @State private var boardFor: PickerTarget?
 
-    private var item: PhotoItem? { lib.items.indices.contains(index) ? lib.items[index] : nil }
+    init(lib: LibraryModel, index: Int, flash: @escaping (String) -> Void) {
+        self.lib = lib
+        self.flash = flash
+        _index = State(initialValue: index)
+        _ids = State(initialValue: lib.items.map(\.id))
+    }
+
+    private var item: PhotoItem? { ids.indices.contains(index) ? lib.photo(ids[index]) : nil }
+
+    /// The photo was deleted, hidden or restored: on to its neighbour.
+    private func settle(_ id: String) {
+        if let p = lib.photo(id), lib.belongs(p) { return }
+        guard let i = ids.firstIndex(of: id) else { return }
+        ids.remove(at: i)
+        if index >= ids.count { index = max(0, ids.count - 1) }
+        if ids.isEmpty { dismiss() }
+    }
 
     var body: some View {
         ZStack {
@@ -52,20 +71,18 @@ struct PhotoViewer: View {
             }
         }
         // the photo left this list (hidden, deleted, here or elsewhere): next one, or close
-        .onChange(of: lib.items.count) { _, n in
-            if n == 0 { dismiss() } else if index >= n { index = n - 1 }
-        }
+        .onChange(of: lib.revision) { _, _ in if ids.indices.contains(index) { settle(ids[index]) } }
     }
 
     private func header(_ p: PhotoItem) -> some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
                 Text((p.filename ?? "").uppercased()).font(.custom("Helvetica Neue", size: 12).weight(.bold)).tracking(1.2)
-                Text([p.captureDate?.formatted(date: .abbreviated, time: .shortened), p.camera, "\(index + 1) / \(lib.items.count)"].compactMap { $0 }.joined(separator: "  ·  "))
+                Text([p.captureDate?.formatted(date: .abbreviated, time: .shortened), p.camera, "\(index + 1) / \(ids.count)"].compactMap { $0 }.joined(separator: "  ·  "))
                     .font(.custom("Helvetica Neue", size: 11)).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
-            Button { editing = EditorTarget(items: lib.items, index: index) } label: { Image(systemName: "slider.horizontal.3") }
+            Button { edit(p) } label: { Image(systemName: "slider.horizontal.3") }
                 .accessibilityLabel("Edit")
                 .padding(.trailing, 14)
             Button { Task { await favorite(p) } } label: {
@@ -79,11 +96,11 @@ struct PhotoViewer: View {
                 Button { boardFor = PickerTarget(id: p.id) } label: { Label("Add to Board…", systemImage: "square.on.square.dashed") }
                 Button { denoise = PickerTarget(id: p.id) } label: { Label("Denoise…", systemImage: "wand.and.stars") }
                 if lib.scope == .deleted {
-                    Button { Task { if await lib.restore([p.id], api: app.api) { flash("Restored") } } } label: {
+                    Button { Task { if await lib.restore([p.id], api: app.api) { flash("Restored"); settle(p.id) } } } label: {
                         Label("Restore", systemImage: "arrow.uturn.backward")
                     }
                 } else {
-                    Button { Task { if await lib.setFlags([p.id], hidden: !(p.hidden ?? false), api: app.api) { flash(p.hidden == true ? "Unhidden" : "Hidden") } } } label: {
+                    Button { Task { if await lib.setFlags([p.id], hidden: !(p.hidden ?? false), api: app.api) { flash(p.hidden == true ? "Unhidden" : "Hidden"); settle(p.id) } } } label: {
                         Label(p.hidden == true ? "Unhide" : "Hide", systemImage: p.hidden == true ? "eye" : "eye.slash")
                     }
                     Button(role: .destructive) { Task { await trash(p) } } label: { Label("Delete", systemImage: "trash") }
@@ -128,26 +145,32 @@ struct PhotoViewer: View {
                 defer { withAnimation(.spring(response: 0.25)) { drag = .zero } }
                 guard zoom == 1 else { return }
                 if v.translation.height > 140 && abs(v.translation.width) < 80 { dismiss(); return }
-                if v.translation.width < -70, index < lib.items.count - 1 { index += 1 }
+                if v.translation.width < -70, index < ids.count - 1 { index += 1 }
                 else if v.translation.width > 70, index > 0 { index -= 1 }
             }
     }
 
     private func prefetch() {
         guard let api = app.api else { return }
-        for j in [index + 1, index - 1, index + 2] where lib.items.indices.contains(j) {
-            ImageLoader.shared.prefetch(api.preview(lib.items[j]))
+        for j in [index + 1, index - 1, index + 2] where ids.indices.contains(j) {
+            if let p = lib.photo(ids[j]) { ImageLoader.shared.prefetch(api.preview(p)) }
         }
+    }
+
+    private func edit(_ p: PhotoItem) {
+        let all = ids.compactMap { lib.photo($0) }
+        editing = EditorTarget(items: all, index: all.firstIndex { $0.id == p.id } ?? 0)
     }
 
     private func favorite(_ p: PhotoItem) async {
         UISelectionFeedbackGenerator().selectionChanged()
         _ = await lib.setFlags([p.id], favorite: !p.isFavorite, api: app.api)
+        settle(p.id)
     }
 
     private func trash(_ p: PhotoItem) async {
         switch await lib.trash([p.id], api: app.api) {
-        case .done: flash("Moved to Recently Deleted")
+        case .done: flash("Moved to Recently Deleted"); settle(p.id)
         case .published: flash("In a published gallery: delete it from the Library selection to confirm")
         case .failed: flash(lib.error ?? "Delete failed")
         }

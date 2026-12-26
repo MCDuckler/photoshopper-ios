@@ -50,12 +50,12 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dance.duckduck.p3k
-        MARKETING_VERSION: "0.10.1"
+        MARKETING_VERSION: "0.11.0"
         CURRENT_PROJECT_VERSION: "1"
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ENABLE_USER_SCRIPT_SANDBOXING: "NO"
-  # Logic tests (fingerprint parity with the server, the board model), run on a simulator in CI.
+  # Logic tests (fingerprint parity with the server, the board model, the library copy), run on a simulator in CI.
   P3KTests:
     type: bundle.unit-test
     platform: iOS
@@ -68,6 +68,12 @@ targets:
       - path: Sources/Sync/SyncStore.swift
       - path: Sources/Sync/Staging.swift
       - path: Sources/Sync/SyncEngine.swift
+      - path: Sources/Library/PhotoItem.swift
+      - path: Sources/Library/LibraryQuery.swift
+      - path: Sources/Library/LibraryCopy.swift
+      - path: Sources/Library/LibraryDB.swift
+      - path: Sources/Library/LibraryStore.swift
+      - path: Sources/Library/GridLayout.swift
     settings:
       base:
         GENERATE_INFOPLIST_FILE: "YES"
