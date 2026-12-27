@@ -47,14 +47,13 @@ final class ScreensTests: XCTestCase {
         app.swipeUp()
         app.swipeUp()
         shot("Library scrolled")
-        // it goes a moment after scrolling, so scroll again and take it at once
+        // it goes a moment after scrolling: read where it is in one go, scroll again and take it
         app.swipeUp()
-        let track = app.descendants(matching: .any)["scrubber"].firstMatch
-        if track.exists {
-            let f = track.frame, top = app.coordinate(withNormalizedOffset: .zero)
-            top.withOffset(CGVector(dx: f.maxX - 10, dy: f.minY + 34))
-                .press(forDuration: 0.1, thenDragTo: top.withOffset(CGVector(dx: f.maxX - 10, dy: f.midY)),
-                       withVelocity: .slow, thenHoldForDuration: 0.5)
+        if let f = try? app.descendants(matching: .any)["scrubber"].firstMatch.snapshot().frame {
+            let corner = app.coordinate(withNormalizedOffset: .zero)
+            let from = corner.withOffset(CGVector(dx: f.maxX - 10, dy: f.minY + 34)), to = corner.withOffset(CGVector(dx: f.maxX - 10, dy: f.midY))
+            app.swipeUp()
+            from.press(forDuration: 0.1, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.5)
             shot("Library scrubbed")
         } else { XCTFail("no scrubber") }
         app.buttons["Months"].tap()
@@ -124,7 +123,8 @@ final class ScreensTests: XCTestCase {
         first.tap()
         there(app.buttons["Reject"].firstMatch, "the deck")
         shot("The deck")
-        app.buttons["Reject"].firstMatch.tap()
+        // the keyboard's own "Reject" has no place on the screen
+        if let b = app.buttons.matching(identifier: "Reject").allElementsBoundByIndex.first(where: { $0.isHittable }) { b.tap() } else { XCTFail("no Reject") }
         shot("One rejected")
         app.buttons["Close"].tap()
         shot("To Sort after one")

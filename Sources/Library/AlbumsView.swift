@@ -137,6 +137,8 @@ struct AlbumShelves: View {
             .padding(.horizontal, 12)
             .padding(.bottom, 20)
         }
+        // what a search finds starts at the top, wherever the list stood
+        .id(query.isEmpty)
         .refreshable { await store.sync(verify: true) }
         .overlay {
             if shelves.isEmpty {
