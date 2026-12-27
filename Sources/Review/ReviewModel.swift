@@ -3,58 +3,57 @@ import Combine
 
 enum SwipeDir { case right, left, up }
 
-/// The review deck: one photo at a time over the same scope + filter the library
-/// uses. Ratings go through the outbox, so swiping never waits on the network.
+/// The deck: a place's photos (or one day's), one at a time. They are dealt once from the phone's
+/// own list, so rating one doesn't pull it out from under the finger, and it works offline.
+/// Ratings go through the outbox.
 @MainActor
 final class ReviewModel: ObservableObject {
-    @Published var scope: Scope = .all
-    @Published var filter: RatingFilter = .unrated
+    let scope: Scope
+    @Published private(set) var day: String?
+    @Published var filter: RatingFilter { didSet { if filter != oldValue { deal() } } }
     @Published private(set) var items: [PhotoItem] = []
     @Published private(set) var idx = 0
-    @Published private(set) var complete = false      // every page is in
-    @Published private(set) var loading = false
-    @Published private(set) var error: String?
     @Published private(set) var reviewed = 0
     @Published private(set) var streak = 0
 
     struct Step { let idx: Int; let prev: Int; let changed: Bool; let dir: SwipeDir }
     private(set) var history: [Step] = []
-    private var gen = 0
     private var bag: Set<AnyCancellable> = []
 
-    init() {
+    init(_ r: ReviewRequest) {
+        scope = r.scope
+        filter = r.filter
+        day = r.day
         Outbox.shared.changes.sink { [weak self] c in self?.apply(c) }.store(in: &bag)
+        deal()
     }
 
     var current: PhotoItem? { items.indices.contains(idx) ? items[idx] : nil }
     func item(_ i: Int) -> PhotoItem? { items.indices.contains(i) ? items[i] : nil }
-    var finished: Bool { complete && idx >= items.count && !items.isEmpty }
+    var finished: Bool { idx >= items.count && !items.isEmpty }
     var canUndo: Bool { !history.isEmpty }
 
-    var query: String { [scope.query, filter.query].filter { !$0.isEmpty }.joined(separator: "&") }
+    /// What is gone through.
+    var title: String { day.map { Period.name($0) } ?? scope.title }
 
-    func reload(_ api: API?) async {
-        guard let api else { error = "Not connected"; return }
-        gen += 1
-        let my = gen
-        items = []; idx = 0; history = []; reviewed = 0; streak = 0; complete = false; error = nil
-        loading = true
-        defer { if my == gen { loading = false } }
-        var seen = Set<String>()
-        var cursor: String?
-        repeat {
-            do {
-                let page = try await api.photos(query: query, cursor: cursor)
-                guard my == gen else { return }
-                let fresh = page.items.filter { seen.insert($0.id).inserted }
-                items.append(contentsOf: fresh)
-                cursor = page.next_cursor
-            } catch {
-                if my == gen { self.error = error.localizedDescription }
-                return
-            }
-        } while cursor != nil
-        complete = true
+    func deal() {
+        let list = LibraryStore.shared.copy.list(scope, filter)
+        items = day.map { d in list.filter { $0.key(Period.day) == d } } ?? list
+        idx = 0
+        restart()
+    }
+
+    /// The next day with something left: the one before in time, else the newest.
+    func after(_ days: [SortDay]) -> SortDay? {
+        guard let day, filter == .unrated else { return nil }
+        let rest = days.filter { $0.key != day }
+        return rest.first { $0.key < day } ?? rest.first
+    }
+
+    func go(to d: SortDay) {
+        day = d.key
+        UserDefaults.standard.set(d.key, forKey: "sortDay")
+        deal()
     }
 
     /// Rate (or leave as is, for skip) and move on.

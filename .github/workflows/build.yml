@@ -77,6 +77,28 @@ jobs:
             CODE_SIGNING_ALLOWED=NO > test.log 2>&1 || { grep -E "error:|failed|\*\* TEST" test.log | head -60; echo "::error::tests failed"; exit 1; }
           grep -E "Executed|\*\* TEST" test.log | tail -3
 
+      # Test builds only: every screen of the app, on the smallest iPhone, over made-up photos.
+      - name: Pictures of every screen
+        if: (success() || failure()) && github.event_name == 'workflow_dispatch' && !inputs.publish
+        run: |
+          python3 Screens/server.py 8199 > server.log 2>&1 &
+          runtime="$(xcrun simctl list runtimes -j | python3 -c "import json,sys; print([r['identifier'] for r in json.load(sys.stdin)['runtimes'] if r['isAvailable'] and 'iOS' in r['identifier']][-1])")"
+          udid="$(xcrun simctl create p3k com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation "$runtime")"
+          code=0
+          xcodebuild test -project Photoshopper3000.xcodeproj -scheme P3KScreens -destination "id=$udid" -derivedDataPath build-screens \
+            -resultBundlePath screens.xcresult CODE_SIGNING_ALLOWED=NO > screens.log 2>&1 || code=1
+          xcrun xcresulttool export attachments --path screens.xcresult --output-path screens || true
+          [ $code = 0 ] || { grep -E "error:|failed|\*\* TEST" screens.log | head -40; echo "::error::walking through the app failed"; exit 1; }
+
+      - uses: actions/upload-artifact@v4
+        if: (success() || failure()) && github.event_name == 'workflow_dispatch' && !inputs.publish
+        with:
+          name: screens
+          path: |
+            screens
+            screens.log
+            server.log
+
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

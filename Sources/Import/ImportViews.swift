@@ -345,8 +345,7 @@ struct ImportBatchView: View {
                     }
                     if let folder = b.folder, b.count(.done) > 0 {
                         Button("Show in Library") {
-                            AppModel.shared.libraryScope = .folder(folder)
-                            AppModel.shared.tab = .library
+                            AppModel.shared.open(.folder(folder))
                         }
                     }
                     if b.state == .finished && engine.hasSource(b) && (engine.source(b)?.canDelete ?? false) && b.cleared == nil {

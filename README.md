@@ -6,8 +6,8 @@ iCloud Photos has them on every device.
 
 ## Review, edit, publish
 
-- **Review tab.** One photo at a time over any album, folder or rating filter. Swipe right
-  to keep (★5 by default), left to reject, up to skip; slide across the stars to grade.
+- **To Sort tab.** Days with unrated photos and how far each has come. A day opens the deck, one
+  photo at a time (so does any album or folder): swipe right to keep (★5 by default), left to reject, up to skip; slide across the stars to grade.
   Press and hold the photo to lift it, then drop it on an album. Pinch or double-tap to
   check focus. Works offline: ratings and album changes queue on the phone and reach the
   server (last writer wins) when it is back.
@@ -18,9 +18,13 @@ iCloud Photos has them on every device.
   feedback; the server render fades in a moment later. Hold the photo for the original,
   swipe for the next one. Autosaves, undo/redo, presets, copy/paste edits, auto, histogram,
   share or save the full render.
-- **Library.** Justified grid by month, sort, rating filter; select to rate, file into
-  albums, paste edits, apply a preset, export or share. Albums can be created, renamed,
-  deleted and published as web galleries (share link, QR, sync).
+- **Library.** Every RAW by day, as years, months or all photos; drag the handle on the right
+  edge through years of photos. Filter by rating, camera, lens, film or keyword; select to rate,
+  file into albums, paste edits, apply a preset, export or share.
+- **Albums tab.** Albums with covers (pinned, then by year), boards, folders to go down into and
+  web galleries (share link, QR, sync), all searched by one field.
+- **Search tab.** Albums, folders, months and photos by one field.
+- **Sync and settings** are behind the round button at the top right, which also shows how they stand.
 
 ## Phone album
 

@@ -39,7 +39,6 @@ struct PhotoItem: Codable, Identifiable, Hashable {
         guard let w, let h, w > 0, h > 0 else { return 1.5 }
         return CGFloat(w) / CGFloat(h)
     }
-    var monthKey: String { capture_dt.map { String($0.prefix(7)) } ?? "" }
     var captureDate: Date? {
         guard let s = capture_dt, s.count >= 19 else { return nil }
         let f = DateFormatter()

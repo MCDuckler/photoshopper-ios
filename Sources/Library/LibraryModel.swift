@@ -29,7 +29,8 @@ final class LibraryModel: ObservableObject {
     private let store = LibraryStore.shared
     private var bag: Set<AnyCancellable> = []
 
-    init(fixed: Bool = false) {
+    init(_ scope: Scope = .all, fixed: Bool = false) {
+        self.scope = scope
         self.fixed = fixed
         if fixed {
             Outbox.shared.changes.sink { [weak self] c in self?.apply(c) }.store(in: &bag)
@@ -84,27 +85,39 @@ final class LibraryModel: ObservableObject {
     /// Still at home in the place shown (it may have been deleted, hidden, restored).
     func belongs(_ p: PhotoItem) -> Bool { (fixed ? .all : scope).admits(p) }
 
-    /// In months, or one run in the album's own order.
-    var months: [(String, Int)] {
+    /// In days, or one run in an order that isn't time.
+    var runs: [(String, Int)] {
         if items.isEmpty { return [] }
-        if fixed || sort == .name || store.copy.byHand(scope) { return [("", items.count)] }
+        if !byTime { return [("", items.count)] }
         var out: [(String, Int)] = []
         for p in items {
-            let k = p.monthKey
+            let k = p.key(Period.day)
             if out.last?.0 == k { out[out.count - 1].1 += 1 } else { out.append((k, 1)) }
         }
         return out
     }
 
-    private static let monthNames: [String] = DateFormatter().monthSymbols
+    var byTime: Bool { !fixed && sort != .name && !store.copy.byHand(scope) }
 
-    func monthTitle(_ key: String) -> String {
-        if key.isEmpty, store.copy.byHand(scope) { return "ALBUM ORDER" }
-        if key.isEmpty, sort == .name { return "BY FILE NAME" }
-        let parts = key.split(separator: ":")
-        guard parts.count == 2, let m = Int(parts[1]), (1...12).contains(m) else { return "UNDATED" }
-        return "\(Self.monthNames[m - 1]) \(parts[0])".uppercased()
+    /// The heading over a run.
+    func heading(_ key: String) -> String {
+        if store.copy.byHand(scope) { return "ALBUM ORDER" }
+        return sort == .name ? "BY FILE NAME" : Period.name(key).uppercased()
     }
+
+    /// Years or months of what is shown, made once per change.
+    func periods(_ length: Int) -> [Period] {
+        if periodsOf != revision { periodCache = [:]; periodsOf = revision }
+        if let p = periodCache[length] { return p }
+        let p = Period.of(items, length)
+        periodCache[length] = p
+        return p
+    }
+    private var periodCache: [Int: [Period]] = [:]
+    private var periodsOf = -1
+
+    func clearFilter() { filter = .any; search = LibrarySearch() }
+    var filtered: Bool { filter != .any || !search.isEmpty }
 
     // MARK: a fixed list
 

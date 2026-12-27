@@ -1,0 +1,165 @@
+"""A stand-in for the Photoshopper engine, just enough to look at the app: made-up photos
+(coloured gradients), albums, folders, a board and a gallery. Nothing is kept.
+
+    python3 server.py 8199
+"""
+import colorsys, datetime, json, random, re, struct, sys, time, zlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+R = random.Random(7)
+ROOT = "/photos"
+NAMES = ["Harbour", "Alps", "Summer Party", "Night Walk", "Concert", "Winter Light", "Road Trip", "Studio", "Old Town",
+         "Lake", "Market", "Graduation", "Forest", "Skate Park", "Rehearsal", "Coast"]
+
+
+def library():
+    day = datetime.datetime(2026, 12, 20, 18, 0)
+    photos, albums = [], []
+    for shoot in range(130):
+        n = R.choice([4, 9, 18, 30, 55])
+        name = NAMES[shoot % len(NAMES)] + ("" if shoot < len(NAMES) else " %d" % (shoot // len(NAMES) + 1))
+        ids = []
+        hue = R.random()
+        for i in range(n):
+            at = day - datetime.timedelta(minutes=3 * i)
+            wide = R.random() < 0.72
+            recent = shoot < 9
+            pid = "%016x" % R.getrandbits(64)
+            folder = "%d/%s %s" % (at.year, at.strftime("%Y-%m-%d"), name)
+            photos.append({
+                "id": pid, "filename": "DSC%05d.ARW" % (90000 - len(photos)), "w": 6000 if wide else 4000, "h": 4000 if wide else 6000,
+                "capture_dt": at.strftime("%Y:%m:%d %H:%M:%S"), "rating": R.choice([0, 0, 0, 0, 3, -1]) if recent else R.choice([0, 3, 3, 4, 4, 5, -1] if shoot % 7 == 0 else [3, 3, 4, 4, 5, -1]),
+                "has_edit": R.random() < 0.4, "edited_at": 1.0, "camera": R.choice(["ILCE-7M3", "ILCE-7M3", "X-T5"]), "favorite": R.random() < 0.04,
+                "hidden": False, "deleted_at": None, "film": R.choice([None, "kodak_portra_400", "ilford_hp5_plus"]),
+                "lens": R.choice(["FE 35mm F1.8", "FE 85mm F1.8", "FE 24-70mm F2.8 GM"]), "focal_mm": 35.0, "fnumber": 1.8, "exposure": "1/250", "iso": 400,
+                "caption": None, "keywords": ["people"] if shoot % 5 == 0 else [], "kind": "raw", "pair_id": None,
+                "path": "%s/%s/%d.ARW" % (ROOT, folder, i), "_hue": (hue + R.uniform(-0.05, 0.05)) % 1})
+            ids.append(pid)
+        if shoot % 3 != 2:
+            albums.append({"id": shoot + 1, "name": name, "count": n, "published": int(shoot in (1, 4)), "order_mode": "date",
+                           "pinned": shoot in (1, 3, 6, 9), "cover_id": ids[n // 2], "created_at": 1.0, "_ids": ids})
+        day -= datetime.timedelta(days=R.choice([1, 6, 20, 45, 70]))
+    return photos, albums
+
+
+PHOTOS, ALBUMS = library()
+BY_ID = {p["id"]: p for p in PHOTOS}
+PNG = {}
+
+
+def public(o):
+    return {k: v for k, v in o.items() if not k.startswith("_")}
+
+
+def picture(p, long_edge):
+    """A sky over ground, in the shoot's colour."""
+    key = (p["id"], long_edge)
+    if key not in PNG:
+        w, h = (long_edge, long_edge * 2 // 3) if p["w"] > p["h"] else (long_edge * 2 // 3, long_edge)
+        horizon = 0.45 + (int(p["id"][:2], 16) / 255) * 0.25
+        rows = []
+        for y in range(h):
+            t = y / h
+            sky = t < horizon
+            c = colorsys.hsv_to_rgb(p["_hue"] if sky else (p["_hue"] + 0.45) % 1, 0.35 + 0.4 * t, (0.95 - 0.45 * t) if sky else 0.5 * (1.2 - t))
+            rows.append(b"\0" + bytes(int(v * 255) for v in c) * w)
+        def chunk(t, d):
+            return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+        PNG[key] = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(b"".join(rows), 1)) + chunk(b"IEND", b"")
+    return PNG[key]
+
+
+def folders():
+    n = {}
+    for p in PHOTOS:
+        f = p["path"][len(ROOT) + 1:].rsplit("/", 1)[0]
+        n[f] = n.get(f, 0) + 1
+    return [{"path": k, "count": v} for k, v in n.items()]
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def reply(self, body, kind="application/json", code=200):
+        if not isinstance(body, bytes):
+            body = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        u = urlparse(self.path)
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        path = u.path
+        if m := re.fullmatch(r"/api/photos/(\w{16})/(\w+)", path):
+            p = BY_ID.get(m[1])
+            if not p:
+                return self.reply({"detail": "no photo"}, code=404)
+            if "thumb" in m[2]:
+                return self.reply(picture(p, 96), "image/png")
+            if "preview" in m[2]:
+                return self.reply(picture(p, 300), "image/png")
+            return self.reply({"items": []})
+        if m := re.fullmatch(r"/api/albums/(\d+)", path):
+            a = next((a for a in ALBUMS if a["id"] == int(m[1])), None)
+            return self.reply({**public(a), "members": a["_ids"]}) if a else self.reply({}, code=404)
+        if path == "/api/health":
+            return self.reply({"ok": True, "service": "Photoshopper3000", "version": "screens", "library": 1})
+        if path == "/api/changes":
+            return self.reply({"items": [], "head": 1, "more": False})
+        if path == "/api/albums":
+            return self.reply({"items": [public(a) for a in ALBUMS]})
+        if path == "/api/folders":
+            return self.reply({"items": folders()})
+        if path == "/api/photos/ids":
+            return self.reply({"ids": [p["id"] for p in PHOTOS[:12]], "total": 12})
+        if path == "/api/photos/items":
+            return self.reply({"items": [public(BY_ID[i]) for i in q["ids"].split(",") if i in BY_ID]})
+        if path == "/api/photos":
+            if "deleted" in q:
+                return self.reply({"items": [], "next_cursor": None})
+            at, n = int(q.get("cursor", 0)), int(q.get("limit", 500))
+            return self.reply({"items": [public(p) for p in PHOTOS[at:at + n]], "next_cursor": str(at + n) if at + n < len(PHOTOS) else None})
+        if path == "/api/boards":
+            return self.reply({"items": [{"id": 1, "name": "Exhibition", "album_id": None, "updated_at": 2.0, "photos": 12, "cover_id": PHOTOS[3]["id"]},
+                                         {"id": 2, "name": ALBUMS[1]["name"], "album_id": ALBUMS[1]["id"], "updated_at": 1.0, "photos": 9, "cover_id": ALBUMS[1]["_ids"][0]}]})
+        if path == "/api/publish/targets":
+            return self.reply({"configured": True, "items": [
+                {"id": a["id"], "slug": a["name"].lower(), "title": None, "album_id": a["id"], "album_name": a["name"], "full_res": True, "auto_sync": True,
+                 "last_sync_at": 1766000000.0, "album_count": a["count"], "live_count": a["count"], "url": "https://example.com/g"} for a in ALBUMS if a["published"]]})
+        if path == "/api/publish/status":
+            return self.reply({"configured": True, "jobs": []})
+        if path == "/api/activity/galleries":
+            return self.reply([{"id": 2, "changed": 3}])
+        if path == "/api/activity":
+            return self.reply({"publish_failed": []})
+        if path == "/api/sync/set":
+            return self.reply({"head": 1, "count": 0, "items": []})
+        if path == "/api/events":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(b'id: 1\nevent: hello\ndata: {"head": 1}\n\n')
+            self.wfile.flush()
+            try:
+                while True:
+                    time.sleep(10)
+                    self.wfile.write(b": ping\n\n")
+                    self.wfile.flush()
+            except OSError:
+                return
+        self.reply({"detail": "not made up: " + path}, code=404)
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        self.reply({"ok": True})
+
+    do_PATCH = do_PUT = do_DELETE = do_POST
+
+
+if __name__ == "__main__":
+    ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1]) if len(sys.argv) > 1 else 8199), Handler).serve_forever()

@@ -22,9 +22,16 @@ final class AppModel: ObservableObject {
     @Published var log: [LogLine] = LogStore.load()
 
     @Published var tab: AppTab = .library
-    @Published var reviewRequest: ReviewRequest?
-    /// Somewhere else asks the Library to open this scope (e.g. a finished import's folder).
-    @Published var libraryScope: Scope?
+    /// The deck, over everything.
+    @Published var review: ReviewRequest?
+    /// Somewhere else asks the Library for a time ("2026:06"); "" is its top.
+    @Published var libraryJump: String?
+    /// What the Albums tab lists, and where it has gone from there.
+    @Published var albumsPart: AlbumsPart = .albums
+    @Published var albumsPath: [PlaceRoute] = []
+    /// Sync and settings; the import screen.
+    @Published var showStatus = false
+    @Published var showImport = false
     /// The board shown full screen, over everything.
     @Published var board: BoardTarget?
 
@@ -34,10 +41,41 @@ final class AppModel: ObservableObject {
         Task { try? await Task.sleep(nanoseconds: 500_000_000); board = b }
     }
 
-    /// Library → Review with the library's scope and filter.
-    func startReview(scope: Scope, filter: RatingFilter) {
-        reviewRequest = ReviewRequest(scope: scope, filter: filter)
-        tab = .review
+    func startReview(_ r: ReviewRequest) {
+        if let d = r.day { UserDefaults.standard.set(d, forKey: "sortDay") }
+        review = r
+    }
+
+    /// Opens a place, from anywhere.
+    func open(_ s: Scope) {
+        showStatus = false
+        showImport = false
+        guard s != .all else { tab = .library; return }
+        if case .folder = s { albumsPart = .folders } else { albumsPart = .albums }
+        albumsPath = [.place(s)]
+        tab = .albums
+        Task { await LibraryStore.shared.sync() }
+    }
+
+    /// The Library at a year, month or day.
+    func showTime(_ key: String) {
+        libraryJump = key
+        tab = .library
+    }
+
+    func openImport() {
+        guard showStatus else { showImport = true; return }
+        showStatus = false
+        Task { try? await Task.sleep(nanoseconds: 500_000_000); showImport = true }
+    }
+
+    /// The tab that is open was tapped again: back to its start.
+    func again(_ t: AppTab) {
+        switch t {
+        case .library: libraryJump = ""
+        case .albums: albumsPath = []
+        case .sort, .search: break
+        }
     }
 
     @Published var update: Release?
@@ -238,12 +276,14 @@ final class AppModel: ObservableObject {
     }
 }
 
-enum AppTab: Hashable { case library, boards, review, sync, settings }
+enum AppTab: Hashable { case library, albums, sort, search }
 
-struct ReviewRequest: Equatable {
+/// What the deck goes through: a place, or one of its days.
+struct ReviewRequest: Identifiable {
     let scope: Scope
     let filter: RatingFilter
-    let n = UUID()
+    var day: String?
+    let id = UUID()
 }
 
 struct LogLine: Codable, Identifiable, Equatable {

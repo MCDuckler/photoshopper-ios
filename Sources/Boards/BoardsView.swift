@@ -1,7 +1,9 @@
 import SwiftUI
 
-/// The Boards tab: free boards, and the albums that have one.
+/// Boards in the Albums tab: free ones, and those of albums.
 struct BoardsView: View {
+    var query = ""
+    @Binding var add: AddRequest?
     @EnvironmentObject var app: AppModel
     @ObservedObject private var store = BoardStore.shared
     @State private var naming = false
@@ -14,28 +16,26 @@ struct BoardsView: View {
     private let columns = [GridItem(.adaptive(minimum: 150, maximum: 260), spacing: 14)]
 
     var body: some View {
-        NavigationStack {
-            dialogs
-                .navigationTitle("Boards")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Menu {
-                            Button { newName = ""; naming = true } label: { Label("New Board…", systemImage: "plus") }
-                            Button { pickAlbum = true } label: { Label("Board of an Album…", systemImage: "rectangle.stack") }
-                        } label: { Image(systemName: "plus") }
-                            .accessibilityLabel("New board")
-                    }
-                }
-        }
-        .task { await store.load(app.api) }
+        dialogs
+            .task { await store.load(app.api) }
+            .onChange(of: add) { _, a in
+                if a == .board { newName = ""; naming = true } else if a == .albumBoard { pickAlbum = true } else { return }
+                add = nil
+            }
+    }
+
+    private func named(_ list: [BoardInfo]) -> [BoardInfo] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        return q.isEmpty ? list : list.filter { $0.name.localizedCaseInsensitiveContains(q) }
     }
 
     private var list: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                if !store.free.isEmpty { section("Boards", store.free) }
-                if !store.ofAlbums.isEmpty { section("Album boards", store.ofAlbums) }
+                let free = named(store.free), ofAlbums = named(store.ofAlbums)
+                if !free.isEmpty { section("Boards", free) }
+                if !ofAlbums.isEmpty { section("Album boards", ofAlbums) }
+                if free.isEmpty && ofAlbums.isEmpty && !store.boards.isEmpty { Theme.meta("No board is called that.").frame(maxWidth: .infinity).padding(40) }
             }
             .padding(16)
         }
@@ -60,7 +60,7 @@ struct BoardsView: View {
                 Button("Delete Board", role: .destructive) { if let b = deleting { Task { await store.delete(b, api: app.api) } } }
             } message: { Text(deleting?.album_id == nil ? "The photos stay in the library." : "The arrangement goes; the album and its photos stay.") }
             .sheet(isPresented: $pickAlbum) {
-                TraySourceSheet { id in
+                TraySourceSheet(title: "Board of an Album", none: false) { id in
                     guard let a = AlbumStore.shared.albums.first(where: { $0.id == id }) else { return }
                     app.show(.album(a.id, a.name), afterSheet: true)
                 }

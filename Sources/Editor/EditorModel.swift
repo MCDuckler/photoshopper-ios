@@ -292,6 +292,7 @@ final class EditorModel: ObservableObject {
             guard f["stock"]?.string != stock else { return }
             f["stock"] = .string(stock)
             f["paper"] = .null   // a new stock prints on its own paper
+            f["model"] = FilmSpec.model
             recipe.film = f
         } else {
             recipe.film = FilmSpec.fresh(stock: stock)

@@ -1,660 +1,147 @@
 import SwiftUI
-import Photos
-import LocalAuthentication
 
-struct ShareBatch: Identifiable { let id = UUID(); let urls: [URL] }
-
-struct BoardPick: Identifiable { let id = UUID(); let photos: [String] }
-
-struct ViewerTarget: Identifiable { let id: Int }
-
+/// The Library tab: everything by time, as years, months or all photos.
 struct LibraryView: View {
     @EnvironmentObject var app: AppModel
     @StateObject private var lib = LibraryModel()
-    @State private var showScopes = false
-    @State private var viewer: ViewerTarget?
-    @State private var toast: String?
-    @State private var showAlbumPicker = false
-    @State private var presets: [Preset] = []
-    @State private var exporting: String?
-    @State private var shareFiles: ShareBatch?
-    @State private var confirmClear = false
-    @State private var showImport = false
-    @State private var confirmPublished: [String]?
-    @State private var confirmDeleteNow = false
-    @State private var adjustingDates: [String]?
-    @State private var showDates = false
-    @State private var denoising: [String]?
-    @State private var boardPick: BoardPick?
+    @ObservedObject private var store = LibraryStore.shared
     @ObservedObject private var imports = ImportEngine.shared
     @ObservedObject private var cams = CameraBrowser.shared
-    @ObservedObject private var films = FilmCatalog.shared
-    @ObservedObject private var store = LibraryStore.shared
+    @State private var level = TimeLevel.all
+    @State private var jump: GridJump?
+    @State private var spot = GridSpot()
+    /// The card on top in Years and Months, and the one it opened at.
+    @State private var card: String?
+    @State private var cardWas: String?
+
+    private let below: CGFloat = 58
 
     var body: some View {
-        NavigationStack {
-            // the bars above and below count as safe area here, so the grid knows what covers it
-            GeometryReader { geo in
-                PhotoGrid(lib: lib, api: app.api, order: lib.order, revision: lib.revision,
-                          place: .init(scope: lib.scope, sort: lib.sort, search: lib.search),
-                          selecting: lib.selecting, selected: lib.selected, phone: lib.phoneIDs, rowHeight: lib.rowHeight,
-                          insets: UIEdgeInsets(top: geo.safeAreaInsets.top, left: geo.safeAreaInsets.leading,
-                                               bottom: geo.safeAreaInsets.bottom, right: geo.safeAreaInsets.trailing),
-                          open: { id in if let i = lib.items.firstIndex(where: { $0.id == id }) { viewer = ViewerTarget(id: i) } },
-                          refresh: { await store.sync(verify: true) })
-                    .ignoresSafeArea()
-            }
-            .overlay { overlayState }
-            .toolbarBackground(.visible, for: .navigationBar, .tabBar)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { toolbar }
-            .safeAreaInset(edge: .bottom) { if lib.selecting { selectionBar } }
-            .sheet(isPresented: $showScopes) {
-                ScopeSheet(scope: $lib.scope, onReview: { sc in showScopes = false; app.startReview(scope: sc, filter: .any) }) {
-                    showScopes = false
+        // the grid stays under the cards: it keeps its place, and is there at once
+        PhotoPane(lib: lib, jump: jump, spot: spot, below: below)
+            .accessibilityHidden(level != .all)
+            .overlay {
+                if level != .all, !lib.items.isEmpty {
+                    TimeCards(periods: lib.periods(level == .years ? Period.year : Period.month), level: level, at: $card, below: below + 8, open: open)
+                        .id(level)
                 }
-            }
-            .sheet(item: $shareFiles) { b in ShareSheet(items: b.urls).ignoresSafeArea() }
-            .sheet(isPresented: $showImport) { ImportHubView().environmentObject(app) }
-            .confirmationDialog("Some of these are in a published gallery",
-                                isPresented: Binding(get: { confirmPublished != nil }, set: { if !$0 { confirmPublished = nil } }),
-                                titleVisibility: .visible) {
-                Button("Delete Anyway", role: .destructive) {
-                    let ids = ordered(lib.selected)
-                    Task { await trash(ids, force: true) }
-                }
-            } message: { Text("\(confirmPublished?.count ?? 0) of them are online. They stay in the gallery's catalogue, but their files go to Recently Deleted.") }
-            .sheet(isPresented: Binding(get: { adjustingDates != nil }, set: { if !$0 { adjustingDates = nil } })) {
-                AdjustDateSheet(lib: lib, ids: adjustingDates ?? []) { finished($0) }.environmentObject(app)
-            }
-            .confirmationDialog("Delete now?", isPresented: $confirmDeleteNow, titleVisibility: .visible) {
-                Button("Delete \(lib.selected.count) Now", role: .destructive) {
-                    let ids = ordered(lib.selected)
-                    Task { if await lib.deleteNow(ids, api: app.api) { finished("\(ids.count) deleted") } }
-                }
-            } message: { Text("They leave the library. The files stay in the computer's trash until it's emptied.") }
-            .task { await films.load(app.api) }
-            .searchable(text: $lib.search.text, placement: .navigationBarDrawer(displayMode: .always), prompt: "Name, caption, keyword, lens…")
-            .safeAreaInset(edge: .top) { if !lib.selecting { VStack(spacing: 0) { boardBar; searchChips } } }
-            .sheet(isPresented: $showDates) { DateRangeSheet(search: $lib.search) }
-            .sheet(isPresented: Binding(get: { denoising != nil }, set: { if !$0 { denoising = nil } })) {
-                DenoiseSheet(ids: denoising ?? []) { flash($0) }.environmentObject(app)
-            }
-            .onChange(of: app.libraryScope) { _, s in
-                guard let s else { return }
-                showImport = false
-                lib.endSelection()
-                lib.scope = s
-                app.libraryScope = nil
-                Task { await store.sync() }
-            }
-            .safeAreaInset(edge: .top) {
-                if !cams.sources.isEmpty && !imports.active && !lib.selecting {
-                    Button { showImport = true } label: {
-                        HStack {
-                            Image(systemName: "sdcard")
-                            Text("\(cams.sources[0].title) connected").font(.custom("Helvetica Neue", size: 13).weight(.medium))
-                            Spacer()
-                            Theme.label("Import")
-                        }
-                        .padding(.horizontal, 16).padding(.vertical, 10)
-                        .background(.bar)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .p3kImported)) { _ in
-                Task { await store.sync() }
-            }
-            .onChange(of: imports.notice) { _, n in if let n { flash(n); imports.notice = nil } }
-            .sheet(item: $boardPick) { b in
-                BoardPicker(photoIDs: b.photos) { msg in flash(msg); lib.endSelection() }.environmentObject(app)
-            }
-            .sheet(isPresented: $showAlbumPicker) {
-                AlbumPicker(photoIDs: ordered(lib.selected)) { msg in flash(msg); lib.endSelection() }
-                    .environmentObject(app)
-            }
-            .fullScreenCover(item: $viewer) { t in
-                PhotoViewer(lib: lib, index: t.id) { msg in flash(msg) }
-                    .environmentObject(app)
             }
             .overlay(alignment: .bottom) {
-                if let toast {
-                    Text(toast.uppercased()).font(.custom("Helvetica Neue", size: 11).weight(.medium)).tracking(1.2)
-                        .padding(.horizontal, 16).padding(.vertical, 10)
-                        .background(Color.primary).foregroundStyle(Color(uiColor: .systemBackground))
-                        .padding(.bottom, lib.selecting ? 130 : 20)
-                        .transition(.opacity)
-                }
+                if !lib.selecting, !lib.items.isEmpty { LevelSwitch(level: level) { go($0) }.padding(.bottom, 10) }
             }
-        }
-        .task {
-            await store.sync()
-            if presets.isEmpty, let p = try? await app.api?.presets() { presets = p }
-        }
-        .confirmationDialog("Reset edits?", isPresented: $confirmClear, titleVisibility: .visible) {
-            Button("Reset \(lib.selected.count) Photos", role: .destructive) { Task { await batch(mode: "clear", done: "back to original") } }
-        } message: { Text("Removes every adjustment from the selected photos.") }
-    }
-
-    // MARK: state
-
-    @ViewBuilder private var overlayState: some View {
-        if lib.items.isEmpty {
-            VStack(spacing: 12) {
-                if store.state == .ready {
-                    Star().fill(Theme.red).frame(width: 18, height: 18)
-                    Theme.meta(lib.filter == .any && lib.search.isEmpty ? "No RAW photos here." : "No photo here matches the filter.")
-                    if lib.filter != .any || !lib.search.isEmpty {
-                        TextButton(title: "Clear Filter") { lib.filter = .any; lib.search = LibrarySearch() }
-                    }
-                } else if let e = store.error {
-                    Theme.meta(e).multilineTextAlignment(.center)
-                    TextButton(title: "Try Again") { Task { await app.probe(); await store.sync(verify: true) } }
-                } else {
-                    ProgressView()
+            .safeAreaInset(edge: .top, spacing: 0) {
+                VStack(spacing: 0) {
+                    header
+                    if !lib.selecting { FilterChips(lib: lib); camera }
                 }
-            }.padding(40)
-        }
-    }
-
-    // MARK: toolbar
-
-    @ViewBuilder private var searchMenus: some View {
-        let f = lib.facets
-        if !f.cameras.isEmpty { facetMenu("Camera", f.cameras, \.camera) }
-        if !f.lenses.isEmpty { facetMenu("Lens", f.lenses, \.lens) }
-        if !f.films.isEmpty { facetMenu("Film", f.films, \.film) { films.label($0) } }
-        if !f.keywords.isEmpty { facetMenu("Keyword", f.keywords, \.keyword) }
-        Toggle("Edited only", isOn: $lib.search.editedOnly)
-        Button { showDates = true } label: { Label("Dates…", systemImage: "calendar") }
-        if !lib.search.isEmpty {
-            Button("Clear Search", role: .destructive) { lib.search = LibrarySearch() }
-        }
-    }
-
-    private func facetMenu(_ title: String, _ values: [String], _ key: WritableKeyPath<LibrarySearch, String?>,
-                           label: @escaping (String) -> String = { $0 }) -> some View {
-        Menu(title) {
-            Button("Any") { lib.search[keyPath: key] = nil }
-            Divider()
-            ForEach(values, id: \.self) { v in
-                Button { lib.search[keyPath: key] = v } label: {
-                    if lib.search[keyPath: key] == v { Label(label(v), systemImage: "checkmark") } else { Text(label(v)) }
-                }
-            }
-        }
-    }
-
-    /// An album's other view: its board, to sort it by hand.
-    @ViewBuilder private var boardBar: some View {
-        if case .album(let id, let name) = lib.scope {
-            Button { app.show(.album(id, name)) } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "square.on.square.dashed").foregroundStyle(Theme.red)
-                    Text("Sort by hand on the board").font(.custom("Helvetica Neue", size: 13).weight(.medium))
-                    Spacer()
-                    Theme.label("Board")
-                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 16).padding(.vertical, 9)
                 .background(.bar)
             }
-            .buttonStyle(.plain)
-        }
-    }
-
-    /// Active search facets as removable chips.
-    @ViewBuilder private var searchChips: some View {
-        let chips = searchChipList
-        if !chips.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(chips.indices, id: \.self) { i in
-                        Button(action: chips[i].1) {
-                            HStack(spacing: 4) { Text(chips[i].0); Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
-                                .font(.custom("Helvetica Neue", size: 12))
-                                .padding(.horizontal, 10).padding(.vertical, 5)
-                                .background(Theme.red.opacity(0.12), in: Capsule()).foregroundStyle(Theme.red)
-                        }
-                        .buttonStyle(.plain)
-                    }
+            .task { await store.sync() }
+            .onChange(of: app.libraryJump) { _, j in
+                guard let j else { return }
+                app.libraryJump = nil
+                lib.endSelection()
+                if !j.isEmpty {
+                    // the photos meant must not be filtered away, nor stand in another order
+                    lib.clearFilter()
+                    if lib.sort == .name { lib.sort = .newest }
                 }
-                .padding(.horizontal, 12).padding(.vertical, 6)
+                level = .all
+                jump = GridJump(key: j)
             }
-            .background(.bar)
+    }
+
+    @ViewBuilder private var header: some View {
+        if lib.selecting { SelectionHeader(lib: lib) } else {
+            ScreenHeader(title: "Library", sub: subtitle) {
+                FilterMenu(lib: lib).foregroundStyle(lib.filtered ? Theme.red : .primary)
+                if level == .all {
+                    Button("Select") { lib.selecting = true }
+                        .font(.custom("Helvetica Neue", size: 15))
+                        .buttonStyle(.plain)
+                }
+            }
         }
-    }
-
-    private var searchChipList: [(String, () -> Void)] {
-        let s = lib.search
-        var out: [(String, () -> Void)] = []
-        if let c = s.camera { out.append((c, { lib.search.camera = nil })) }
-        if let l = s.lens { out.append((l, { lib.search.lens = nil })) }
-        if let f = s.film { out.append((films.label(f), { lib.search.film = nil })) }
-        if let k = s.keyword { out.append(("#" + k, { lib.search.keyword = nil })) }
-        if s.editedOnly { out.append(("Edited", { lib.search.editedOnly = false })) }
-        if s.from != nil || s.to != nil { out.append((dateText(s), { lib.search.from = nil; lib.search.to = nil })) }
-        return out
-    }
-
-    private func dateText(_ s: LibrarySearch) -> String {
-        let a = s.from?.formatted(date: .abbreviated, time: .omitted) ?? "…"
-        let b = s.to?.formatted(date: .abbreviated, time: .omitted) ?? "…"
-        return "\(a) – \(b)"
     }
 
     private var subtitle: String {
-        if case .loading(let n) = store.state { return "loading… \(n)" }
-        let n = "\(lib.items.count.formatted()) RAW photo\(lib.items.count == 1 ? "" : "s")"
-        guard app.route == .offline || store.error != nil, let at = store.syncedAt else { return n }
-        return "\(n) · offline, as of \(at.formatted(date: Calendar.current.isDateInToday(at) ? .omitted : .abbreviated, time: .shortened))"
+        if case .loading(let n) = store.state { return "Loading… \(n.formatted())" }
+        switch level {
+        case .all: return store.line(lib.items.count)
+        case .months: return "\(lib.periods(Period.month).count.formatted()) months"
+        case .years: return "\(lib.periods(Period.year).count.formatted()) years"
+        }
     }
 
-    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .principal) {
-            Button { showScopes = true } label: {
-                VStack(spacing: 1) {
-                    HStack(spacing: 4) {
-                        Text(lib.scope.title.uppercased()).font(.custom("Helvetica Neue", size: 12).weight(.bold)).tracking(1.4).lineLimit(1)
-                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
-                    }
-                    Text(subtitle)
-                        .font(.custom("Helvetica Neue", size: 10)).foregroundStyle(.secondary)
+    /// Same date on every level.
+    private func go(_ l: TimeLevel) {
+        guard l != level else { return }
+        if l == .all {
+            if let card, card != cardWas { jump = GridJump(key: card) }
+        } else {
+            let from = level == .all ? spot.key : card
+            let n = l == .years ? Period.year : Period.month
+            // from a year to its newest month in the list
+            let key = from.flatMap { f in lib.periods(n).first { $0.key == String(f.prefix(n)) || $0.key.hasPrefix(f) && !f.isEmpty }?.key }
+            card = key
+            cardWas = key
+        }
+        if lib.sort == .name, l != .all { lib.sort = .newest }
+        level = l
+    }
+
+    private func open(_ p: Period) {
+        Haptics.tick()
+        if level == .years {
+            card = p.key
+            go(.months)
+        } else {
+            jump = GridJump(key: p.key)
+            level = .all
+        }
+    }
+
+    /// A card or camera is plugged in.
+    @ViewBuilder private var camera: some View {
+        if let s = cams.sources.first, !imports.active {
+            Button { app.openImport() } label: {
+                HStack {
+                    Image(systemName: "sdcard")
+                    Text("\(s.title) connected").font(.custom("Helvetica Neue", size: 13).weight(.medium))
+                    Spacer()
+                    Theme.label("Import")
                 }
+                .padding(.horizontal, 16).padding(.vertical, 10)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }
-        ToolbarItem(placement: .topBarLeading) {
-            Menu {
-                Picker("Rating", selection: $lib.filter) {
-                    ForEach(RatingFilter.allCases) { Text($0.rawValue).tag($0) }
-                }
-                Picker("Sort", selection: $lib.sort) {
-                    ForEach(SortOrder.allCases) { Text($0.label).tag($0) }
-                }
-                Divider()
-                searchMenus
-            } label: {
-                Image(systemName: lib.filter == .any && lib.search.isEmpty ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
-            }
-        }
-        ToolbarItem(placement: .topBarTrailing) {
-            Button { showImport = true } label: {
-                if imports.active {
-                    ZStack {
-                        Circle().stroke(Color.secondary.opacity(0.3), lineWidth: 2.5)
-                        Circle().trim(from: 0, to: imports.progress).stroke(Theme.red, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
-                        Image(systemName: "arrow.up").font(.system(size: 10, weight: .bold))
-                    }
-                    .frame(width: 22, height: 22)
-                } else {
-                    Image(systemName: "square.and.arrow.down.on.square")
-                }
-            }
-            .accessibilityLabel(imports.active ? "Importing, \(Int(imports.progress * 100)) percent" : "Import photos")
-            .disabled(lib.selecting)
-        }
-        ToolbarItem(placement: .topBarTrailing) {
-            Button { app.startReview(scope: lib.scope, filter: lib.filter) } label: { Image(systemName: "rectangle.stack") }
-                .accessibilityLabel("Review these photos")
-                .disabled(lib.selecting)
-        }
-        ToolbarItem(placement: .topBarTrailing) {
-            Button(lib.selecting ? "Done" : "Select") {
-                if lib.selecting { lib.endSelection() } else { lib.selecting = true }
-            }
-            .font(.custom("Helvetica Neue", size: 13).weight(.medium))
-        }
-    }
-
-    // MARK: selection
-
-    private var selectionBar: some View {
-        VStack(spacing: 10) {
-            HStack {
-                Text(lib.selected.isEmpty ? "TAP PHOTOS TO SELECT" : "\(lib.selected.count) SELECTED")
-                    .font(.custom("Helvetica Neue", size: 11).weight(.bold)).tracking(1.4)
-                Spacer()
-                Button("All") { lib.selected = Set(lib.items.map(\.id)) }
-                Button("None") { lib.selected.removeAll() }
-            }
-            .font(.custom("Helvetica Neue", size: 13))
-            HStack(spacing: 18) {
-                Menu {
-                    Button { showAlbumPicker = true } label: { Label("Add to Album…", systemImage: "rectangle.stack.badge.plus") }
-                    Button { boardPick = BoardPick(photos: ordered(lib.selected)) } label: { Label("Add to Board…", systemImage: "square.on.square.dashed") }
-                    if case .album(let aid, let aname) = lib.scope {
-                        Button(role: .destructive) { removeFromAlbum(aid, aname) } label: { Label("Remove from \(aname)", systemImage: "minus.circle") }
-                    }
-                } label: { Label("Album", systemImage: "rectangle.stack.badge.plus") }
-                Menu {
-                    Button { Task { await exportSelection(share: true) } } label: { Label("Share (web size)…", systemImage: "square.and.arrow.up") }
-                    Button { Task { await exportSelection(share: false) } } label: { Label("Save to Photos (full)", systemImage: "square.and.arrow.down") }
-                } label: { Label("Export", systemImage: "square.and.arrow.up") }
-                    .disabled(exporting != nil)
-                Menu {
-                    ForEach((1...5).reversed(), id: \.self) { n in
-                        Button(String(repeating: "★", count: n)) { rateSelection(n) }
-                    }
-                    Button("Clear rating") { rateSelection(0) }
-                    Button("Reject", role: .destructive) { rateSelection(-1) }
-                } label: { Label("Rate", systemImage: "star") }
-                Menu {
-                    Button { Task { await batchPaste() } } label: { Label("Paste Edits", systemImage: "doc.on.clipboard") }
-                        .disabled(EditClipboard.value == nil)
-                    Menu {
-                        ForEach(presets) { p in Button(p.name) { Task { await batch(mode: "preset", presetID: p.id, done: "\(p.name) applied") } } }
-                    } label: { Label("Apply Preset", systemImage: "square.stack.3d.down.right") }
-                    Menu {
-                        ForEach(films.stocks) { s in
-                            Button(s.label) {
-                                Task { await batch(mode: "merge", recipe: .object(["film": .object(FilmSpec.fresh(stock: s.id))]),
-                                                   fields: ["film"], done: "Film: \(s.label)") }
-                            }
-                        }
-                        Divider()
-                        Button("Remove Film") {
-                            Task { await batch(mode: "merge", recipe: .object(["film": .null]), fields: ["film"], done: "Film removed") }
-                        }
-                    } label: { Label("Film", systemImage: "film") }
-                    Button(role: .destructive) { confirmClear = true } label: { Label("Reset Edits", systemImage: "arrow.counterclockwise") }
-                } label: { Label("Edits", systemImage: "slider.horizontal.3") }
-                Menu { moreMenu } label: { Label("More", systemImage: "ellipsis.circle") }
-                Spacer()
-            }
-            .font(.custom("Helvetica Neue", size: 13).weight(.medium))
-            .disabled(lib.selected.isEmpty)
-            HStack(spacing: 10) {
-                Menu {
-                    Button("Full quality") { Task { await add("full") } }
-                    Button("Web size (2048 px)") { Task { await add("web") } }
-                } label: {
-                    Text("SYNC TO PHONE").font(.custom("Helvetica Neue", size: 12).weight(.bold)).tracking(1.2)
-                        .frame(maxWidth: .infinity).padding(.vertical, 12)
-                        .background(Theme.red).foregroundStyle(.white)
-                }
-                .disabled(lib.selected.isEmpty)
-                Button { Task { await remove() } } label: {
-                    Text("REMOVE").font(.custom("Helvetica Neue", size: 12).weight(.medium)).tracking(1.2)
-                        .padding(.vertical, 12).padding(.horizontal, 14)
-                        .overlay(Rectangle().stroke(Theme.red, lineWidth: 1))
-                        .foregroundStyle(Theme.red)
-                }
-                .disabled(lib.selected.isEmpty)
-            }
-        }
-        .padding(.horizontal, 16).padding(.vertical, 12)
-        .frame(maxWidth: 640)
-        .frame(maxWidth: .infinity)
-        .background(.bar)
-        .overlay(alignment: .top) { Hairline() }
-    }
-
-    private func ordered(_ ids: Set<String>) -> [String] { lib.items.map(\.id).filter { ids.contains($0) } }
-
-    private func removeFromAlbum(_ id: Int, _ name: String) {
-        let ids = ordered(lib.selected)
-        if let a = AlbumStore.shared.albums.first(where: { $0.id == id }) { AlbumStore.shared.remove(a, ids) }
-        else { Outbox.shared.albumRemove(id, ids) }
-        flash("\(ids.count) removed from \(name)")
-        lib.endSelection()
-    }
-
-    /// Render each selected photo with its edit, then share the files or add them to Photos.
-    private func exportSelection(share: Bool) async {
-        guard let api = app.api else { return }
-        let ids = Array(ordered(lib.selected).prefix(share ? 40 : 200))
-        guard !ids.isEmpty else { return }
-        var urls: [URL] = []
-        var saved = 0
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID().uuidString.prefix(6))", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        if !share {
-            let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
-            guard status == .authorized || status == .limited else { flash("No permission to add photos"); return }
-        }
-        for (i, id) in ids.enumerated() {
-            exporting = "Rendering \(i + 1) of \(ids.count)…"
-            flash(exporting ?? "")
-            do {
-                let saved0 = try await api.edit(id)
-                let recipe = Recipe(server: saved0?.recipe).json
-                let (data, name) = try await api.render(id, recipe: recipe, web: share)
-                if share {
-                    let u = dir.appendingPathComponent(name)
-                    try data.write(to: u, options: .atomic)
-                    urls.append(u)
-                } else {
-                    try await PHPhotoLibrary.shared().performChanges {
-                        PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: nil)
-                    }
-                    saved += 1
-                }
-            } catch { flash("\(id): \(error.localizedDescription)") }
-        }
-        exporting = nil
-        if share { if !urls.isEmpty { shareFiles = ShareBatch(urls: urls) } }
-        else { flash("\(saved) saved to Photos"); UINotificationFeedbackGenerator().notificationOccurred(.success) }
-        lib.endSelection()
-    }
-
-    @ViewBuilder private var moreMenu: some View {
-        let ids = ordered(lib.selected)
-        if lib.scope == .deleted {
-            Button { Task { if await lib.restore(ids, api: app.api) { finished("\(ids.count) restored") } } } label: {
-                Label("Restore", systemImage: "arrow.uturn.backward")
-            }
-            Button(role: .destructive) { confirmDeleteNow = true } label: { Label("Delete Now…", systemImage: "trash.slash") }
-        } else {
-            Button { Task { if await lib.setFlags(ids, favorite: true, api: app.api) { finished("\(ids.count) favourited") } } } label: {
-                Label("Favourite", systemImage: "heart")
-            }
-            Button { Task { if await lib.setFlags(ids, favorite: false, api: app.api) { finished("\(ids.count) unfavourited") } } } label: {
-                Label("Unfavourite", systemImage: "heart.slash")
-            }
-            if lib.scope == .hidden {
-                Button { Task { if await lib.setFlags(ids, hidden: false, api: app.api) { finished("\(ids.count) unhidden") } } } label: {
-                    Label("Unhide", systemImage: "eye")
-                }
-            } else {
-                Button { Task { if await lib.setFlags(ids, hidden: true, api: app.api) { finished("\(ids.count) hidden") } } } label: {
-                    Label("Hide", systemImage: "eye.slash")
-                }
-            }
-            Button { adjustingDates = ids } label: { Label("Adjust Date & Time…", systemImage: "calendar.badge.clock") }
-            Button { denoising = ids } label: { Label("Denoise…", systemImage: "wand.and.stars") }
-            Button(role: .destructive) { Task { await trash(ids, force: false) } } label: { Label("Delete", systemImage: "trash") }
-        }
-    }
-
-    private func finished(_ msg: String) {
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
-        flash(msg)
-        lib.endSelection()
-    }
-
-    private func trash(_ ids: [String], force: Bool) async {
-        switch await lib.trash(ids, force: force, api: app.api) {
-        case .done: finished("\(ids.count) moved to Recently Deleted")
-        case .published(let p): confirmPublished = p.isEmpty ? ids : p
-        case .failed: flash(lib.error ?? "Delete failed")
-        }
-    }
-
-    private func batchPaste() async {
-        guard let clip = EditClipboard.value else { return }
-        await batch(mode: "merge", recipe: Recipe(server: .object(clip)).json, fields: Array(clip.keys), done: "Edits pasted")
-    }
-
-    private func batch(mode: String, presetID: Int? = nil, recipe: JSONValue? = nil, fields: [String]? = nil, done: String) async {
-        guard let api = app.api else { return }
-        let ids = ordered(lib.selected)
-        do {
-            try await api.batchEdits(ids, mode: mode, presetID: presetID, recipe: recipe, fields: fields)
-            let now = Date().timeIntervalSince1970
-            for id in ids { Outbox.shared.announce(.edited(id, mode != "clear", now)) }
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
-            flash("\(ids.count) · \(done)")
-            lib.endSelection()
-        } catch { flash(error.localizedDescription) }
-    }
-
-    private func rateSelection(_ r: Int) {
-        let ids = ordered(lib.selected)
-        Outbox.shared.rate(ids, r)
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
-        flash(r == -1 ? "\(ids.count) rejected" : r == 0 ? "\(ids.count) cleared" : "\(ids.count) rated " + String(repeating: "★", count: r))
-        lib.endSelection()
-    }
-
-    private func add(_ variant: String) async {
-        let ids = ordered(lib.selected)
-        if await lib.addToPhone(ids, variant: variant, api: app.api) {
-            flash("\(ids.count) added — syncing")
-            lib.endSelection()
-        } else if let e = lib.error { flash(e) }
-    }
-
-    private func remove() async {
-        let ids = ordered(lib.selected)
-        if await lib.removeFromPhone(ids, api: app.api) {
-            flash("\(ids.count) removed — syncing")
-            lib.endSelection()
-        } else if let e = lib.error { flash(e) }
-    }
-
-    private func flash(_ s: String) {
-        withAnimation { toast = s }
-        Task { try? await Task.sleep(nanoseconds: 2_400_000_000); withAnimation { if toast == s { toast = nil } } }
     }
 }
 
-struct ScopeSheet: View {
-    @Binding var scope: Scope
-    var onReview: ((Scope) -> Void)? = nil
-    let done: () -> Void
-    @ObservedObject private var albums = AlbumStore.shared
-    private var library: LibraryStore { .shared }
-    @State private var naming = false
-    @State private var newName = ""
-    @State private var renaming: Album?
-    @State private var deleting: Album?
-    @State private var error: String?
+/// While photos are being picked.
+struct SelectionHeader: View {
+    @ObservedObject var lib: LibraryModel
 
     var body: some View {
-        NavigationStack {
-            List {
-                if let error { Text(error).foregroundStyle(Theme.red) }
-                Section {
-                    row("All photos", count: nil, on: scope == .all) { scope = .all }
-                    row("On the phone", count: String(library.copy.phone.count), on: scope == .phone, icon: "iphone") { scope = .phone }
-                    row("Favourites", count: nil, on: scope == .favorites, icon: "heart.fill") { scope = .favorites }
-                    NavigationLink { GalleriesView().environmentObject(AppModel.shared) } label: {
-                        Label("Galleries", systemImage: "globe").foregroundStyle(.primary)
-                    }
-                }
-                Section {
-                    ForEach(albums.browsable) { a in
-                        row(a.name, count: albums.count(a), on: scope == .album(a.id, a.name), icon: (a.published ?? 0) > 0 ? "globe" : nil) { scope = .album(a.id, a.name) }
-                            .contextMenu { albumMenu(a) }
-                            .swipeActions(edge: .trailing) {
-                                Button(role: .destructive) { deleting = a } label: { Label("Delete", systemImage: "trash") }
-                                Button { newName = a.name; renaming = a } label: { Label("Rename", systemImage: "pencil") }.tint(.gray)
-                            }
-                    }
-                } header: {
-                    HStack {
-                        Text("Albums")
-                        Spacer()
-                        Button { newName = ""; naming = true } label: { Image(systemName: "plus") }.accessibilityLabel("New album")
-                    }
-                }
-                Section("Utilities") {
-                    Button {
-                        Task { if await Unlock.hidden() { scope = .hidden; done() } }
-                    } label: {
-                        HStack {
-                            Image(systemName: "eye.slash").foregroundStyle(Theme.red).font(.system(size: 12))
-                            Text("Hidden").foregroundStyle(scope == .hidden ? Theme.red : .primary)
-                            Spacer()
-                            Image(systemName: "faceid").foregroundStyle(.secondary).font(.system(size: 12))
-                        }
-                    }
-                    row("Recently Deleted", count: nil, on: scope == .deleted, icon: "trash") { scope = .deleted }
-                }
-                if !library.folders.isEmpty {
-                    Section("Folders") {
-                        ForEach(library.folders) { f in
-                            row(f.path.isEmpty ? "Pictures" : f.path, count: String(f.count), on: scope == .folder(f.path)) { scope = .folder(f.path) }
-                        }
-                    }
-                }
+        HStack {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(lib.selected.isEmpty ? "Select photos" : "\(lib.selected.count) selected").font(.custom("Helvetica Neue", size: 22).weight(.bold)).monospacedDigit()
+                Text("Tap photos to pick them").font(.custom("Helvetica Neue", size: 12)).foregroundStyle(.secondary)
             }
-            .navigationTitle("Browse")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Close") { done() } } }
-            .alert("New album", isPresented: $naming) {
-                TextField("Name", text: $newName)
-                Button("Cancel", role: .cancel) {}
-                Button("Create") { let n = newName; Task { await create(n) } }
-            }
-            .alert("Rename album", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-                TextField("Name", text: $newName)
-                Button("Cancel", role: .cancel) {}
-                Button("Rename") { if let a = renaming { let n = newName; Task { await rename(a, n) } } }
-            }
-            .confirmationDialog("Delete album?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
-                Button("Delete Album", role: .destructive) { if let a = deleting { Task { await delete(a) } } }
-            } message: { Text("The photos stay in the library. A published gallery of this album goes offline.") }
+            Spacer()
+            Button("Done") { lib.endSelection() }
+                .font(.custom("Helvetica Neue", size: 15).weight(.bold)).foregroundStyle(Theme.red).buttonStyle(.plain)
         }
-        .presentationDetents([.medium, .large])
+        .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 8)
     }
+}
 
-    @ViewBuilder private func albumMenu(_ a: Album) -> some View {
-        if let onReview {
-            Button { onReview(.album(a.id, a.name)) } label: { Label("Review This Album", systemImage: "rectangle.stack") }
-        }
-        Button { done(); AppModel.shared.show(.album(a.id, a.name), afterSheet: true) } label: { Label("Open Board", systemImage: "square.on.square.dashed") }
-        Button { newName = a.name; renaming = a } label: { Label("Rename…", systemImage: "pencil") }
-        Button(role: .destructive) { deleting = a } label: { Label("Delete…", systemImage: "trash") }
-    }
-
-    private func create(_ name: String) async {
-        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !n.isEmpty else { return }
-        do { _ = try await albums.create(n, api: AppModel.shared.api); await albums.load(AppModel.shared.api) }
-        catch { self.error = error.localizedDescription }
-    }
-
-    private func rename(_ a: Album, _ name: String) async {
-        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !n.isEmpty, let api = AppModel.shared.api else { return }
-        do {
-            try await api.renameAlbum(a.id, to: n)
-            await albums.load(api)
-            if scope == .album(a.id, a.name) { scope = .album(a.id, n) }
-        } catch { self.error = error.localizedDescription }
-    }
-
-    private func delete(_ a: Album) async {
-        guard let api = AppModel.shared.api else { return }
-        do {
-            try await api.deleteAlbum(a.id)
-            await albums.load(api)
-            if scope == .album(a.id, a.name) { scope = .all; done() }
-        } catch { self.error = error.localizedDescription }
-    }
-
-    private func row(_ title: String, count: String?, on: Bool, icon: String? = nil, _ pick: @escaping () -> Void) -> some View {
-        Button { pick(); done() } label: {
-            HStack {
-                if let icon { Image(systemName: icon).foregroundStyle(Theme.red).font(.system(size: 12)) }
-                Text(title).foregroundStyle(on ? Theme.red : .primary)
-                Spacer()
-                if let count { Text(count).foregroundStyle(.secondary).font(.custom("Helvetica Neue", size: 12)) }
-            }
-        }
+extension LibraryStore {
+    /// "5,997 RAW photos", and how old the list is when it can't be asked.
+    @MainActor func line(_ count: Int) -> String {
+        let n = "\(count.formatted()) RAW photo\(count == 1 ? "" : "s")"
+        guard AppModel.shared.route == .offline || error != nil, let at = syncedAt else { return n }
+        return "\(n) · offline, as of \(at.formatted(date: Calendar.current.isDateInToday(at) ? .omitted : .abbreviated, time: .shortened))"
     }
 }

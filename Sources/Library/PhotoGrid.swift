@@ -1,6 +1,12 @@
 import SwiftUI
 import UIKit
 
+/// Go to a time in the grid ("2026:06"), or to its top (""). A new value each time.
+struct GridJump: Equatable { let key: String; let n = UUID() }
+
+/// Where the grid stands: the day at its top. Written while scrolling, so nothing observes it.
+final class GridSpot { var key: String? }
+
 /// The library's grid. Every row's place is known before it is drawn (`GridLayout`), so a list of
 /// any length scrolls the same, and only the photos on screen exist as views.
 struct PhotoGrid: UIViewRepresentable {
@@ -18,6 +24,10 @@ struct PhotoGrid: UIViewRepresentable {
     let rowHeight: CGFloat
     /// What the bars cover.
     let insets: UIEdgeInsets
+    var jump: GridJump?
+    var spot: GridSpot?
+    /// Scrolls along above the photos, this high.
+    var lead: (view: AnyView, height: CGFloat)?
     let open: (String) -> Void
     let refresh: () async -> Void
 
@@ -26,17 +36,22 @@ struct PhotoGrid: UIViewRepresentable {
 }
 
 final class PhotoGridView: UIView, UICollectionViewDataSource, UICollectionViewDelegate, UICollectionViewDataSourcePrefetching {
-    private let layout = MonthRowsLayout()
+    private let layout = TimeRowsLayout()
     private let list: UICollectionView
     private let puller = UIRefreshControl()
     private var now: PhotoGrid?
     private var items: [PhotoItem] = []
-    private var months: [(String, Int)] = []
+    private var runs: [(String, Int)] = []
     private var rowHeight: CGFloat = 120
     private var width: CGFloat = 0
     private var insets = UIEdgeInsets.zero
     /// The photo at the top of each place left behind, and how far it was from the top.
-    private var left: [PhotoGrid.Place: Anchor] = [:]
+    private static var left: [PhotoGrid.Place: Anchor] = [:]
+    private let scrubber = DateScrubber()
+    private var leadView: (UIView & UIContentView)?
+    /// To do once the width is known.
+    private var waiting: Aim?
+    private enum Aim { case anchor(Anchor), time(String) }
     private var ahead: [URL: Task<Void, Never>] = [:]
     private var pinch: (height: CGFloat, id: String, y: CGFloat)?
 
@@ -52,7 +67,7 @@ final class PhotoGridView: UIView, UICollectionViewDataSource, UICollectionViewD
         list.delegate = self
         list.prefetchDataSource = self
         list.register(PhotoTile.self, forCellWithReuseIdentifier: "photo")
-        list.register(MonthHeader.self, forSupplementaryViewOfKind: UICollectionView.elementKindSectionHeader, withReuseIdentifier: "month")
+        list.register(RunHeader.self, forSupplementaryViewOfKind: UICollectionView.elementKindSectionHeader, withReuseIdentifier: "run")
         puller.addTarget(self, action: #selector(pulled), for: .valueChanged)
         list.refreshControl = puller
         let hold = UILongPressGestureRecognizer(target: self, action: #selector(held(_:)))
@@ -60,6 +75,9 @@ final class PhotoGridView: UIView, UICollectionViewDataSource, UICollectionViewD
         list.addGestureRecognizer(hold)
         list.addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:))))
         addSubview(list)
+        addSubview(scrubber)
+        scrubber.moved = { [weak self] f in self?.scrub(to: f) }
+        scrubber.ended = { [weak self] in self?.redress() }
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -67,6 +85,17 @@ final class PhotoGridView: UIView, UICollectionViewDataSource, UICollectionViewD
         super.layoutSubviews()
         if list.frame != bounds { list.frame = bounds }
         fit()
+        placeScrubber()
+    }
+
+    /// Off screen, maybe for good: the place is remembered for the next grid that shows it.
+    override func willMove(toWindow new: UIWindow?) {
+        super.willMove(toWindow: new)
+        if new == nil, let now { remember(now.place) }
+    }
+
+    private func remember(_ p: PhotoGrid.Place) {
+        if p.search.isEmpty, width > 0 { Self.left[p] = atTop ? nil : anchor }
     }
 
     // MARK: what to show
@@ -77,30 +106,110 @@ final class PhotoGridView: UIView, UICollectionViewDataSource, UICollectionViewD
         cover(g.insets)
         if old == nil { rowHeight = g.rowHeight }
         if old?.place != g.place {
-            if let old, old.place.search.isEmpty { left[old.place] = atTop ? nil : anchor }
-            fill(g, at: left[g.place], fresh: true)
-        } else if old?.order != g.order {
+            if let old { remember(old.place) }
+            fill(g, at: Self.left[g.place], fresh: true)
+        } else if old?.order != g.order || old?.lead?.height != g.lead?.height {
             fill(g, at: atTop ? nil : anchor, fresh: false)
         } else if old?.revision != g.revision || old?.selecting != g.selecting || old?.selected != g.selected || old?.phone != g.phone {
             items = g.lib.items
-            for path in list.indexPathsForVisibleItems { if let c = list.cellForItem(at: path) as? PhotoTile { dress(c, path) } }
+            redress()
         }
+        showLead(g)
+        if let j = g.jump, j != old?.jump { aim(.time(j.key)) }
         if pinch == nil, rowHeight != g.rowHeight { rowHeight = g.rowHeight; relay(keeping: anchor) }
         fit()
+        placeScrubber()
+    }
+
+    private func redress() {
+        for path in list.indexPathsForVisibleItems { if let c = list.cellForItem(at: path) as? PhotoTile { dress(c, path) } }
+    }
+
+    private func showLead(_ g: PhotoGrid) {
+        guard let lead = g.lead, lead.height > 0 else {
+            leadView?.removeFromSuperview()
+            leadView = nil
+            return
+        }
+        let c = UIHostingConfiguration { lead.view }.margins(.all, 0)
+        if let v = leadView { v.configuration = c } else {
+            let v = c.makeContentView()
+            v.backgroundColor = .clear
+            list.addSubview(v)
+            leadView = v
+        }
+        leadView?.frame = CGRect(x: insets.left, y: 0, width: max(0, bounds.width - insets.left - insets.right), height: lead.height)
+    }
+
+    /// Scrolls there, now or as soon as there is a width to lay out for.
+    private func aim(_ a: Aim) {
+        guard width > 0, !layout.grid.sections.isEmpty else { waiting = a; return }
+        waiting = nil
+        switch a {
+        case .anchor(let a):
+            if let y = offset(for: a, before: items) { list.contentOffset = CGPoint(x: 0, y: y) }
+        case .time(let key):
+            var y = -insets.top
+            if !key.isEmpty, let s = layout.grid.section(for: key) { y += layout.grid.sections[s].top }
+            list.contentOffset = CGPoint(x: 0, y: min(highest, max(-insets.top, y)))
+        }
+        follow()
+    }
+
+    // MARK: the scrubber
+
+    private var topKey: String? {
+        guard !layout.grid.sections.isEmpty else { return nil }
+        let y = list.contentOffset.y + insets.top + 1
+        let s = layout.grid.sections(from: y, to: y)
+        return layout.grid.sections[min(s.lowerBound, layout.grid.sections.count - 1)].key
+    }
+
+    /// Worth it from four screens on, and only where the photos are in time.
+    private var scrubs: Bool { (now?.lib.byTime ?? false) && layout.grid.height > bounds.height * 4 && bounds.height > 0 }
+
+    private func placeScrubber() {
+        scrubber.isHidden = !scrubs
+        list.showsVerticalScrollIndicator = !scrubs
+        guard scrubs else { return }
+        let f = CGRect(x: bounds.width - insets.right - 220, y: insets.top + layout.grid.header + 6, width: 220,
+                       height: max(1, bounds.height - insets.top - insets.bottom - layout.grid.header - 14))
+        if scrubber.frame != f { scrubber.frame = f }
+        scrubber.show(years: layout.grid.years(track: scrubber.track, scroll: highest + insets.top))
+        follow()
+    }
+
+    private func follow() {
+        let key = topKey
+        now?.spot?.key = key
+        guard scrubs else { return }
+        let room = max(1, highest + insets.top)
+        scrubber.follow((list.contentOffset.y + insets.top) / room, title: key.map { Period.name(String($0.prefix(Period.month))) } ?? "")
+    }
+
+    private func scrub(to f: CGFloat) {
+        list.setContentOffset(CGPoint(x: 0, y: -insets.top + f * (highest + insets.top)), animated: false)
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        follow()
+        if scrubs, list.isDragging || list.isDecelerating || scrubber.dragging { scrubber.wake() }
     }
 
     private func fill(_ g: PhotoGrid, at a: Anchor?, fresh: Bool) {
         let before = items
         items = g.lib.items
-        months = g.lib.months
+        runs = g.lib.runs
         layout.grid = grid()
         list.reloadData()
+        waiting = nil
+        if width <= 0 { if let a { waiting = .anchor(a) }; return }
         if let a, let y = offset(for: a, before: before) { list.contentOffset = CGPoint(x: 0, y: y) }
         else if fresh || (a != nil && list.contentOffset.y > highest) { list.contentOffset = CGPoint(x: 0, y: a == nil ? -insets.top : highest) }
     }
 
     private func grid() -> GridLayout {
-        GridLayout(aspects: items.map(\.aspect), keys: months, width: width, target: rowHeight)
+        GridLayout(aspects: items.map(\.aspect), keys: runs, width: width, target: rowHeight, lead: now?.lead?.height ?? 0)
     }
 
     /// New width (turned round): the same photo stays on top.
@@ -110,12 +219,14 @@ final class PhotoGridView: UIView, UICollectionViewDataSource, UICollectionViewD
         let a = atTop ? nil : anchor
         width = w
         relay(keeping: a)
+        if let waiting { aim(waiting) }
     }
 
     /// The same photos in other rows.
     private func relay(keeping a: Anchor?) {
+        let was = layout.grid.sections.count
         layout.grid = grid()
-        layout.invalidateLayout()
+        if layout.grid.sections.count != was { list.reloadData() } else { layout.invalidateLayout() }
         if let a, let y = offset(for: a, before: items) { list.contentOffset = CGPoint(x: 0, y: y) }
     }
 
@@ -164,7 +275,8 @@ final class PhotoGridView: UIView, UICollectionViewDataSource, UICollectionViewD
         let i = index(path)
         guard let now, items.indices.contains(i) else { return }
         let p = items[i]
-        c.show(p, now.api?.thumb(p), onPhone: now.phone.contains(p.id), selecting: now.selecting, selected: now.selected.contains(p.id))
+        c.show(p, now.api?.thumb(p), onPhone: now.phone.contains(p.id), selecting: now.selecting, selected: now.selected.contains(p.id),
+               passing: scrubber.dragging)
     }
 
     func numberOfSections(in collectionView: UICollectionView) -> Int { layout.grid.sections.count }
@@ -178,10 +290,10 @@ final class PhotoGridView: UIView, UICollectionViewDataSource, UICollectionViewD
     }
 
     func collectionView(_ collectionView: UICollectionView, viewForSupplementaryElementOfKind kind: String, at indexPath: IndexPath) -> UICollectionReusableView {
-        let h = collectionView.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: "month", for: indexPath)
-        if let h = h as? MonthHeader, let now {
+        let h = collectionView.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: "run", for: indexPath)
+        if let h = h as? RunHeader, let now {
             let s = layout.grid.sections[indexPath.section]
-            h.show(now.lib.monthTitle(s.key), s.items.count, side: insets.left + 12)
+            h.show(now.lib.heading(s.key), s.items.count, side: insets.left + 12)
         }
         return h
     }
@@ -194,7 +306,7 @@ final class PhotoGridView: UIView, UICollectionViewDataSource, UICollectionViewD
     }
 
     func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
-        guard let api = now?.api else { return }
+        guard let api = now?.api, !scrubber.dragging else { return }
         for path in indexPaths {
             let i = index(path)
             guard items.indices.contains(i) else { continue }
@@ -260,8 +372,8 @@ final class PhotoGridView: UIView, UICollectionViewDataSource, UICollectionViewD
     }
 }
 
-/// Rows from `GridLayout`, and the current month's heading held under the top bar.
-final class MonthRowsLayout: UICollectionViewLayout {
+/// Rows from `GridLayout`, and the current day's heading held under the top bar.
+final class TimeRowsLayout: UICollectionViewLayout {
     var grid = GridLayout(aspects: [], keys: [], width: 0, target: 0)
     /// Covered by the bar above.
     var top: CGFloat = 0
@@ -272,7 +384,7 @@ final class MonthRowsLayout: UICollectionViewLayout {
 
     override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
         var out: [UICollectionViewLayoutAttributes] = []
-        // a heading can be held far below where its month begins, so by what is on screen too
+        // a heading can be held far below where its day begins, so by what is on screen too
         let y = (collectionView?.contentOffset.y ?? 0) + top
         for s in grid.sections(from: min(rect.minY, y), to: rect.maxY) {
             let h = heading(s)
@@ -320,7 +432,7 @@ final class MonthRowsLayout: UICollectionViewLayout {
     }
 }
 
-final class MonthHeader: UICollectionReusableView {
+final class RunHeader: UICollectionReusableView {
     private let label = UILabel()
     private var side: CGFloat = 12
 
@@ -388,11 +500,13 @@ final class PhotoTile: UICollectionViewCell {
         mark.isHidden = true
         contentView.layer.addSublayer(mark)
         isAccessibilityElement = true
+        accessibilityIdentifier = "photo"
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func show(_ p: PhotoItem, _ r: URLRequest?, onPhone: Bool, selecting: Bool, selected: Bool) {
-        load(r, of: p.id)
+    /// `passing`: the list is being pulled through years; only what stays a moment is loaded.
+    func show(_ p: PhotoItem, _ r: URLRequest?, onPhone: Bool, selecting: Bool, selected: Bool, passing: Bool = false) {
+        load(r, of: p.id, passing: passing)
         picture.alpha = p.rating < 0 ? 0.35 : 1
         stars.text = p.rating > 0 ? String(repeating: "★", count: p.rating) : nil
         // no fading of marks while cells are reused
@@ -424,7 +538,7 @@ final class PhotoTile: UICollectionViewCell {
         setNeedsLayout()
     }
 
-    private func load(_ r: URLRequest?, of id: String) {
+    private func load(_ r: URLRequest?, of id: String, passing: Bool) {
         guard r?.url != url || (picture.image == nil && loading == nil) else { return }
         loading?.cancel()
         loading = nil
@@ -435,6 +549,10 @@ final class PhotoTile: UICollectionViewCell {
         photo = id
         guard let r, ready == nil else { return }
         loading = Task { [weak self] in
+            if passing {
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                guard !Task.isCancelled else { return }
+            }
             let img = await ImageLoader.shared.image(r)
             guard let self, !Task.isCancelled, self.url == r.url else { return }
             self.loading = nil

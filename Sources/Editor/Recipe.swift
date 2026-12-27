@@ -294,9 +294,13 @@ enum FilmSpec {
         "halation": 1, "grain": 1, "grain_size": 1, "format_mm": 36, "diffusion_amount": 0.5, "diffusion_size": 1,
     ]
 
+    /// The newest version of the film simulation. An edit keeps the one it was made with; picking a
+    /// film is a new look, so it gets this one (as in the desktop app).
+    static let model: JSONValue = 2
+
     /// A new film block for `stock` (the stock's own paper, metered).
     static func fresh(stock: String) -> [String: JSONValue] {
-        ["stock": .string(stock), "paper": .null, "auto_exposure": .bool(true)]
+        ["stock": .string(stock), "paper": .null, "auto_exposure": .bool(true), "model": model]
     }
 }
 

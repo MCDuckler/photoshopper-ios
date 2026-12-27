@@ -64,7 +64,10 @@ extension API {
     func filmTile(_ photoID: String, stock: String, recipe: Recipe, size: Int = 192) -> URLRequest {
         var o: [String: JSONValue] = ["exposure": .number(recipe.num("exposure")), "wb_temp": .number(recipe.num("wb_temp")),
                                       "wb_tint": .number(recipe.num("wb_tint"))]
-        if let f = recipe.film { o["film"] = .object(f) }
+        // as picking it would make it: the film's other settings stay, the version is the newest
+        var f = recipe.film ?? FilmSpec.fresh(stock: stock)
+        if f["stock"]?.string != stock { f["stock"] = .string(stock); f["paper"] = .null; f["model"] = FilmSpec.model }
+        o["film"] = .object(f)
         let b64 = Data(JSONValue.object(o).canonical.utf8).base64EncodedString()
             .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
         return imageRequest("/api/photos/\(photoID)/film_tile?stock=\(stock)&size=\(size)&recipe=\(b64)")

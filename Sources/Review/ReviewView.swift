@@ -5,7 +5,9 @@ import SwiftUI
 /// then drop it on an album. Pinch or double-tap to check focus.
 struct ReviewView: View {
     @EnvironmentObject var app: AppModel
-    @StateObject private var deck = ReviewModel()
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var deck: ReviewModel
+    @ObservedObject private var shelf = LibraryShelf.shared
     @ObservedObject private var albums = AlbumStore.shared
     @AppStorage("reviewKeepRating") private var keepRating = 5
     @AppStorage("reviewHaptics") private var hapticsOn = true
@@ -25,7 +27,6 @@ struct ReviewView: View {
     @State private var box: CGSize = .zero
     @State private var burst = BurstToken()
     @State private var toast: String?
-    @State private var showScopes = false
     @State private var picker: PickerTarget?
     @State private var naming: String?
     @State private var newName = ""
@@ -34,6 +35,8 @@ struct ReviewView: View {
 
     private let threshold: CGFloat = 110
     private var zoomed: Bool { zoom > 1.01 }
+
+    init(_ r: ReviewRequest) { _deck = StateObject(wrappedValue: ReviewModel(r)) }
 
     var body: some View {
         NavigationStack {
@@ -60,12 +63,6 @@ struct ReviewView: View {
             .background(shortcuts)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
-            .sheet(isPresented: $showScopes) {
-                ScopeSheet(scope: $deck.scope, onReview: nil) {
-                    showScopes = false
-                    Task { await deck.reload(app.api) }
-                }
-            }
             .fullScreenCover(item: $editing) { t in
                 if let api = app.api { EditorView(api: api, items: t.items, index: t.index).environmentObject(app) }
             }
@@ -82,17 +79,11 @@ struct ReviewView: View {
             guard !started else { return }
             started = true
             Haptics.prepare()
-            await albums.load(app.api)
-            await deck.reload(app.api)
             prefetch()
+            await albums.load(app.api)
         }
-        .onChange(of: app.reviewRequest) { _, r in
-            guard let r else { return }
-            deck.scope = r.scope
-            deck.filter = r.filter
-            app.reviewRequest = nil
-            Task { await deck.reload(app.api); prefetch() }
-        }
+        .onChange(of: deck.filter) { _, _ in prefetch() }
+        .onChange(of: deck.day) { _, _ in prefetch() }
         .onChange(of: deck.idx) { _, _ in prefetch() }
     }
 
@@ -191,37 +182,33 @@ struct ReviewView: View {
 
     @ViewBuilder private var stateLayer: some View {
         if deck.items.isEmpty {
-            if let e = deck.error {
-                Placeholder(icon: "wifi.exclamationmark", title: "Can't reach the server", detail: e,
-                            action: "Try again") { Task { await deck.reload(app.api) } }
-            } else if deck.loading || !deck.complete {
-                ProgressView()
-            } else {
-                Placeholder(icon: "checkmark.circle", title: "Nothing to review", detail: emptyDetail,
-                            action: deck.filter == .any ? "Choose photos" : "Show every rating") {
-                    if deck.filter == .any { showScopes = true } else { deck.filter = .any; Task { await deck.reload(app.api) } }
-                }
+            Placeholder(icon: "checkmark.circle", title: "Nothing to sort", detail: emptyDetail,
+                        action: deck.filter == .any ? "Close" : "Show every rating") {
+                if deck.filter == .any { dismiss() } else { deck.filter = .any }
             }
         } else if deck.idx >= deck.items.count {
-            if deck.complete { done } else { ProgressView("Loading more…") }
+            done
         }
     }
 
     private var emptyDetail: String {
         let f = deck.filter == .any ? "" : deck.filter.rawValue.lowercased() + " "
-        return "No \(f)photos in \(deck.scope.title)."
+        return "No \(f)RAW photos in \(deck.title)."
     }
 
     private var done: some View {
-        VStack(spacing: 18) {
+        let next = deck.after(shelf.days)
+        return VStack(spacing: 18) {
             Star().fill(Theme.red).frame(width: 44, height: 44)
             VStack(spacing: 6) {
                 Text("All done").font(.custom("Helvetica Neue", size: 24).weight(.bold))
-                Theme.meta("Reviewed \(deck.reviewed) photo\(deck.reviewed == 1 ? "" : "s") in \(deck.scope.title).")
+                Theme.meta("\(deck.reviewed) photo\(deck.reviewed == 1 ? "" : "s") in \(deck.title).")
+                if let next { Theme.meta("Next: \(Period.name(next.key)), \(next.left) to sort") }
             }
             HStack(spacing: 12) {
                 TextButton(title: "Start over") { withAnimation { deck.restart() } }
-                TextButton(title: "Something else", primary: true) { showScopes = true }.frame(maxWidth: 200)
+                if let next { TextButton(title: "Next Day", primary: true) { deck.go(to: next) }.frame(maxWidth: 200) }
+                else { TextButton(title: "Done", primary: true) { dismiss() }.frame(maxWidth: 200) }
             }
         }
         .padding(24)
@@ -303,29 +290,14 @@ struct ReviewView: View {
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .principal) {
-            Button { showScopes = true } label: {
-                VStack(spacing: 1) {
-                    HStack(spacing: 4) {
-                        Text(deck.scope.title.uppercased()).font(.custom("Helvetica Neue", size: 12).weight(.bold)).tracking(1.4).lineLimit(1)
-                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
-                    }
-                    Text(counter).font(.custom("Helvetica Neue", size: 10)).foregroundStyle(.secondary)
-                        .contentTransition(.numericText())
-                }
+            VStack(spacing: 1) {
+                Text(deck.title).font(.custom("Helvetica Neue", size: 15).weight(.bold)).lineLimit(1)
+                Text(counter).font(.custom("Helvetica Neue", size: 11)).foregroundStyle(.secondary).monospacedDigit()
+                    .contentTransition(.numericText())
             }
-            .buttonStyle(.plain)
         }
         ToolbarItem(placement: .topBarLeading) {
-            Menu {
-                Picker("Show", selection: Binding(get: { deck.filter }, set: { f in
-                    deck.filter = f
-                    Task { await deck.reload(app.api); prefetch() }
-                })) {
-                    ForEach(RatingFilter.allCases) { Text($0.rawValue).tag($0) }
-                }
-            } label: {
-                Image(systemName: deck.filter == .any ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
-            }
+            Button("Close") { dismiss() }
         }
         ToolbarItem(placement: .topBarTrailing) {
             Button { openEditor() } label: { Image(systemName: "slider.horizontal.3") }
@@ -334,6 +306,10 @@ struct ReviewView: View {
         }
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
+                Picker("Show", selection: $deck.filter) {
+                    ForEach(RatingFilter.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.menu)
                 Picker("Swipe right gives", selection: $keepRating) {
                     ForEach((1...5).reversed(), id: \.self) { Text(String(repeating: "★", count: $0)).tag($0) }
                 }
@@ -342,15 +318,15 @@ struct ReviewView: View {
                 Toggle("Stars and confetti", isOn: $effectsOn)
                 Divider()
                 Button { withAnimation { deck.restart() } } label: { Label("Start over", systemImage: "arrow.counterclockwise") }
-                Button { Task { await deck.reload(app.api) } } label: { Label("Reload", systemImage: "arrow.clockwise") }
             } label: { Image(systemName: "ellipsis.circle") }
+                .accessibilityLabel("More")
         }
     }
 
     private var counter: String {
-        if deck.items.isEmpty { return deck.loading ? "loading…" : deck.filter.rawValue }
+        if deck.items.isEmpty { return deck.filter.rawValue }
         let shown = min(deck.idx + 1, deck.items.count)
-        return "\(shown) of \(deck.items.count)\(deck.complete ? "" : "+") · \(deck.filter.rawValue)"
+        return "\(shown) of \(deck.items.count) · \(deck.filter.rawValue)"
     }
 
     private var shortcuts: some View {

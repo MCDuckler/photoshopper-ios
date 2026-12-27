@@ -24,16 +24,11 @@ final class AlbumStore: ObservableObject {
     var last: Album? { recent.first.flatMap { id in albums.first { $0.id == id } } }
 
     /// Recent albums first, the rest in the server's order.
-    var ordered: [Album] { sorted(albums) }
-
-    /// The same, without those that hold only JPEGs or videos: they would open empty here.
-    var browsable: [Album] { sorted(LibraryStore.shared.albums) }
-
-    private func sorted(_ list: [Album]) -> [Album] {
-        let byID = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+    var ordered: [Album] {
+        let byID = Dictionary(albums.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let head = recent.compactMap { byID[$0] }
         let seen = Set(head.map(\.id))
-        return head + list.filter { !seen.contains($0.id) }
+        return head + albums.filter { !seen.contains($0.id) }
     }
 
     /// How many RAWs it shows here; empty until the library's list is in.

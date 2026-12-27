@@ -1,11 +1,14 @@
 import SwiftUI
 
-/// The Sync tab: what the phone sync is doing, what is left, and what went wrong.
-struct HomeView: View {
+/// Behind the button at the top right: what the phone sync is doing, what is left, and what went
+/// wrong; import and settings.
+struct StatusView: View {
     @EnvironmentObject var model: AppModel
     @ObservedObject private var sync = SyncController.shared
     @ObservedObject private var outbox = Outbox.shared
     @ObservedObject private var boardOutbox = BoardOutbox.shared
+    @ObservedObject private var imports = ImportEngine.shared
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
@@ -17,7 +20,16 @@ struct HomeView: View {
                         Spacer()
                         RouteBadge()
                     }
-                    Hairline()
+                    VStack(spacing: 0) {
+                        Hairline()
+                        Button { model.openImport() } label: {
+                            line("Import Photos", "square.and.arrow.down.on.square", imports.active ? "\(Int(imports.progress * 100)) %" : nil)
+                        }
+                        Hairline()
+                        NavigationLink { SettingsView() } label: { line("Settings", "gearshape", model.updateAvailable ? "Update" : nil) }
+                        Hairline()
+                    }
+                    .buttonStyle(.plain)
                     status
                     stats
                     buttons
@@ -33,7 +45,22 @@ struct HomeView: View {
                 .padding(20)
             }
             .refreshable { await sync.sync(.manual) }
+            .navigationTitle("Sync")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
         }
+    }
+
+    private func line(_ title: String, _ icon: String, _ note: String?) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon).foregroundStyle(Theme.red).frame(width: 24)
+            Text(title).font(.custom("Helvetica Neue", size: 16))
+            Spacer()
+            if let note { Text(note).font(.custom("Helvetica Neue", size: 13)).foregroundStyle(Theme.red).monospacedDigit() }
+            Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+        }
+        .frame(height: 48)
+        .contentShape(Rectangle())
     }
 
     private var symbol: String {

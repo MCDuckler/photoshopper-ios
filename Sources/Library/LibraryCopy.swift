@@ -268,22 +268,6 @@ struct LibraryCopy {
         members.mapValues { $0.reduce(0) { n, id in n + (at[id].map { shows(items[$0]) ? 1 : 0 } ?? 0) } }
     }
 
-    /// Folders that hold RAWs, each with everything below it: what opening it shows.
-    func folders() -> [Folder] {
-        var own: [String: Int] = [:]
-        for p in items where shows(p) { if let f = p.folder { own[f, default: 0] += 1 } }
-        var all: [String: Int] = [:]
-        for (f, n) in own {
-            var path = f
-            while true {
-                all[path, default: 0] += n
-                guard !path.isEmpty else { break }
-                path = path.lastIndex(of: "/").map { String(path[..<$0]) } ?? ""
-            }
-        }
-        return own.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }.map { Folder(path: $0, count: all[$0] ?? 0) }
-    }
-
     /// Seen without a filter: not hidden, deleted or rejected.
     private func shows(_ p: PhotoItem) -> Bool { p.rating >= 0 && p.deleted_at == nil && p.hidden != true }
 

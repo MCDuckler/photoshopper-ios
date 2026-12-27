@@ -544,23 +544,30 @@ struct FrameAlbumsSheet: View {
     }
 }
 
-/// Which album's photos wait in a free board's tray.
+/// Pick one album: whose photos wait in a board's tray, whose board to make, which to publish.
 struct TraySourceSheet: View {
+    var title = "Photos from Album"
+    /// "None" can be picked too.
+    var none = true
+    /// Left out.
+    var without: Set<Int> = []
     let pick: (Int?) -> Void
     @ObservedObject private var albums = AlbumStore.shared
     @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
 
     var body: some View {
         NavigationStack {
             List {
-                Button("None") { pick(nil); dismiss() }
-                ForEach(albums.ordered) { a in
+                if none && query.isEmpty { Button("None") { pick(nil); dismiss() } }
+                ForEach(albums.ordered.filter { !without.contains($0.id) && (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)) }) { a in
                     Button { pick(a.id); dismiss() } label: {
-                        HStack { Text(a.name).foregroundStyle(.primary); Spacer(); Text("\(a.count)").foregroundStyle(.secondary) }
+                        HStack { Text(a.name).foregroundStyle(.primary); Spacer(); Text(albums.count(a)).foregroundStyle(.secondary).monospacedDigit() }
                     }
                 }
             }
-            .navigationTitle("Photos from Album")
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Albums")
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Close") { dismiss() } } }
         }

@@ -1,0 +1,169 @@
+import XCTest
+
+/// Goes through the app as a person would, over the made-up library of `server.py`, checks that
+/// each step lands where it should, and keeps a picture of it.
+final class ScreensTests: XCTestCase {
+    private var app: XCUIApplication!
+    private var n = 0
+
+    override func setUp() {
+        continueAfterFailure = true
+        app = XCUIApplication()
+        app.launchArguments = ["-serverURL", "http://127.0.0.1:8199", "-reviewEffects", "NO"]
+        // Photos or the local network may be asked for
+        addUIInterruptionMonitor(withDescription: "permission") { a in
+            for t in ["Allow Full Access", "Allow", "OK"] where a.buttons[t].exists { a.buttons[t].tap(); return true }
+            return false
+        }
+        app.launch()
+    }
+
+    private func shot(_ name: String) {
+        n += 1
+        // pictures and animations
+        Thread.sleep(forTimeInterval: 1.5)
+        let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        a.name = String(format: "%02d %@", n, name)
+        a.lifetime = .keepAlways
+        add(a)
+    }
+
+    private func tab(_ name: String) { app.tabBars.buttons[name].tap() }
+
+    private var photo: XCUIElement { app.descendants(matching: .any).matching(identifier: "photo").firstMatch }
+
+    private func there(_ e: XCUIElement, _ what: String, _ wait: TimeInterval = 20) {
+        XCTAssertTrue(e.waitForExistence(timeout: wait), "missing: \(what)")
+    }
+
+    private func text(starting s: String) -> XCUIElement {
+        app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", s)).firstMatch
+    }
+
+    func testLibrary() {
+        there(photo, "photos", 60)
+        there(app.staticTexts.matching(NSPredicate(format: "label ENDSWITH 'RAW photos'")).firstMatch, "the count", 60)
+        shot("Library")
+        app.swipeUp()
+        app.swipeUp()
+        shot("Library scrolled")
+        let handle = app.otherElements["scrubber"]
+        if handle.exists {
+            // the element is the whole track; the handle is near its top
+            let from = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.1))
+            from.press(forDuration: 0.1, thenDragTo: handle.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.6)),
+                       withVelocity: .slow, thenHoldForDuration: 0.5)
+            shot("Library scrubbed")
+        } else { XCTFail("no scrubber") }
+        app.buttons["Months"].tap()
+        shot("Months at the same date")
+        app.buttons["Years"].tap()
+        shot("Years")
+        let year = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'period '")).firstMatch
+        there(year, "a year")
+        year.tap()
+        shot("Months of a year")
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'period '")).element(boundBy: 1).tap()
+        there(photo, "photos of the month")
+        shot("Photos of a month")
+        tab("Library")
+        shot("Library tapped again")
+        app.buttons["Filter and sort"].tap()
+        shot("Filter menu")
+        app.buttons["Unrated"].firstMatch.tap()
+        shot("Unrated only")
+        app.buttons["Select"].tap()
+        photo.tap()
+        shot("Selecting")
+        app.buttons["Done"].tap()
+        photo.tap()
+        shot("Viewer")
+    }
+
+    func testAlbums() {
+        there(photo, "photos", 60)
+        tab("Albums")
+        there(text(starting: "PINNED").exists ? text(starting: "PINNED") : text(starting: "Pinned"), "pinned albums", 60)
+        shot("Albums")
+        app.swipeUp()
+        shot("Albums by year")
+        let field = app.textFields.firstMatch
+        field.tap()
+        field.typeText("alps")
+        shot("Albums searched")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Alps'")).firstMatch.tap()
+        there(photo, "the album's photos")
+        shot("An album")
+        app.buttons["More"].tap()
+        shot("An album's menu")
+        app.buttons["Search Here"].tap()
+        shot("Searching in an album")
+        app.navigationBars.buttons.firstMatch.tap()
+        app.buttons["Clear"].tap()
+        app.buttons["Boards"].tap()
+        shot("Boards")
+        app.buttons["Galleries"].tap()
+        shot("Galleries")
+        app.buttons["Folders"].tap()
+        shot("Folders")
+        app.buttons.matching(NSPredicate(format: "label CONTAINS '2026'")).firstMatch.tap()
+        shot("A year's folders")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'All Photos in'")).firstMatch.tap()
+        there(photo, "the folder's photos")
+        shot("A folder")
+    }
+
+    func testSortingAndSearch() {
+        there(photo, "photos", 60)
+        tab("To Sort")
+        let first = app.buttons["sort first"]
+        there(first, "a day to sort", 60)
+        shot("To Sort")
+        first.tap()
+        there(app.buttons["Reject"], "the deck")
+        shot("The deck")
+        app.buttons["Reject"].tap()
+        shot("One rejected")
+        app.buttons["Close"].tap()
+        shot("To Sort after one")
+        tab("Search")
+        shot("Search")
+        let field = app.textFields.firstMatch
+        field.tap()
+        field.typeText("harb")
+        shot("Search for an album")
+        app.buttons["Clear"].tap()
+        field.typeText("oct")
+        shot("Search for a month")
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'October'")).firstMatch.tap()
+        there(photo, "the month in the Library")
+        shot("Library at the month")
+        app.buttons["status"].tap()
+        there(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Import Photos'")).firstMatch, "the status sheet")
+        shot("Sync sheet")
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Settings'")).firstMatch.tap()
+        shot("Settings")
+    }
+
+    func testDark() {
+        XCUIDevice.shared.appearance = .dark
+        there(photo, "photos", 60)
+        shot("Library dark")
+        app.buttons["Months"].tap()
+        shot("Months dark")
+        tab("Albums")
+        shot("Albums dark")
+        tab("To Sort")
+        shot("To Sort dark")
+        XCUIDevice.shared.appearance = .light
+    }
+
+    func testSideways() {
+        there(photo, "photos", 60)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        shot("Library sideways")
+        tab("Albums")
+        shot("Albums sideways")
+        XCUIDevice.shared.orientation = .portrait
+    }
+}

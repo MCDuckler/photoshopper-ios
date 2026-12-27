@@ -50,7 +50,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dance.duckduck.p3k
-        MARKETING_VERSION: "0.11.1"
+        MARKETING_VERSION: "0.12.0"
         CURRENT_PROJECT_VERSION: "1"
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -71,6 +71,7 @@ targets:
       - path: Sources/Library/PhotoItem.swift
       - path: Sources/Library/LibraryQuery.swift
       - path: Sources/Library/LibraryCopy.swift
+      - path: Sources/Library/LibraryTimeline.swift
       - path: Sources/Library/LibraryDB.swift
       - path: Sources/Library/LibraryStore.swift
       - path: Sources/Library/GridLayout.swift
@@ -78,7 +79,29 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: "YES"
         PRODUCT_BUNDLE_IDENTIFIER: dance.duckduck.p3k.tests
+  # Walks through the app against Screens/server.py (made-up photos) and keeps a picture of
+  # every screen. CI runs it on test builds.
+  P3KScreens:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: Screens
+        excludes: ["*.py"]
+    dependencies:
+      - target: Photoshopper3000
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: "YES"
+        PRODUCT_BUNDLE_IDENTIFIER: dance.duckduck.p3k.screens
+        TEST_TARGET_NAME: Photoshopper3000
 schemes:
+  P3KScreens:
+    build:
+      targets:
+        Photoshopper3000: [test]
+        P3KScreens: [test]
+    test:
+      targets: [P3KScreens]
   P3KTests:
     build:
       targets:

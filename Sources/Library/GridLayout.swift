@@ -1,7 +1,7 @@
 import Foundation
 
 /// Where every photo of a list goes: rows of one height, filled to the width, under a heading
-/// per month. Worked out once for the whole list, so any place in it can be shown at once.
+/// per day. Worked out once for the whole list, so any place in it can be shown at once.
 struct GridLayout {
     struct Section { let key: String; let items: Range<Int>; let rows: Range<Int>; let top: CGFloat; let bottom: CGFloat }
     struct Row { let items: Range<Int>; let y: CGFloat; let height: CGFloat }
@@ -18,16 +18,17 @@ struct GridLayout {
 
     var count: Int { x.count }
 
-    /// `keys`: runs of photos under one heading, in order: (key, how many).
-    init(aspects: [CGFloat], keys: [(String, Int)], width: CGFloat, target: CGFloat, gap: CGFloat = 6, side: CGFloat = 12, header: CGFloat = 36) {
+    /// `keys`: runs of photos under one heading, in order: (key, how many). `lead`: room above it all.
+    init(aspects: [CGFloat], keys: [(String, Int)], width: CGFloat, target: CGFloat, gap: CGFloat = 6, side: CGFloat = 12, header: CGFloat = 36, lead: CGFloat = 0) {
         self.header = header
         self.gap = gap
+        height = lead
         guard width > side * 2 + 20, !aspects.isEmpty else { return }
         let room = width - side * 2
         x.reserveCapacity(aspects.count)
         w.reserveCapacity(aspects.count)
         rowOf.reserveCapacity(aspects.count)
-        var y: CGFloat = 0, i = 0
+        var y = lead, i = 0
         for (key, n) in keys {
             let first = i, firstRow = rows.count, top = y, end = min(aspects.count, i + n)
             y += header
@@ -87,6 +88,29 @@ struct GridLayout {
     func item(at y: CGFloat) -> Int? {
         let r = Self.first(rows.count) { rows[$0].y + rows[$0].height > y }
         return r < rows.count ? rows[r].items.lowerBound : rows.last?.items.lowerBound
+    }
+
+    /// The first heading of a time ("2026", "2026:06"), or the nearest one there is.
+    func section(for key: String) -> Int? {
+        if let i = sections.firstIndex(where: { $0.key.hasPrefix(key) }) { return i }
+        guard let a = sections.first?.key, let b = sections.last(where: { !$0.key.isEmpty })?.key else { return nil }
+        let newestFirst = a >= b
+        return sections.firstIndex { !$0.key.isEmpty && (newestFirst ? $0.key < key : $0.key > key) } ?? sections.count - 1
+    }
+
+    /// Years beside the scrubber: where on a track of `track` points each begins, no two closer
+    /// than `apart`. `scroll`: how far the list scrolls.
+    func years(track: CGFloat, scroll: CGFloat, apart: CGFloat = 24) -> [(year: String, y: CGFloat)] {
+        guard scroll > 0 else { return [] }
+        var out: [(year: String, y: CGFloat)] = []
+        var last = ""
+        for s in sections where !s.key.isEmpty && !s.key.hasPrefix(last.isEmpty ? "-" : last) {
+            last = String(s.key.prefix(4))
+            let y = min(1, s.top / scroll) * track
+            if let o = out.last, y - o.y < apart { continue }
+            out.append((last, y))
+        }
+        return out
     }
 
     /// The photo under a point, if any.

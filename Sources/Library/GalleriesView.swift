@@ -107,7 +107,8 @@ extension API {
 struct GalleriesView: View {
     @EnvironmentObject var app: AppModel
     @ObservedObject private var albums = AlbumStore.shared
-    var publishAlbum: Album? = nil
+    var query = ""
+    @Binding var add: AddRequest?
     @State private var targets: [GalleryTarget] = []
     @State private var jobs: [Int: PublishJob] = [:]
     @State private var changed: [Int: Int] = [:]
@@ -121,7 +122,6 @@ struct GalleriesView: View {
     @State private var unpublishing: GalleryTarget?
     @State private var reissuing: GalleryTarget?
     @State private var toast: String?
-    @State private var autoOpened = false
 
     var body: some View {
         List {
@@ -130,34 +130,30 @@ struct GalleriesView: View {
             }
             if let error { Section { Text(error).foregroundStyle(Theme.red) } }
             Section {
-                ForEach(targets) { t in row(t) }
+                ForEach(shown) { t in row(t) }
                 if targets.isEmpty && !loading { Text("Nothing published yet.").foregroundStyle(.secondary) }
             } footer: {
                 Text("A published album stays in step with its photos: re-edits re-upload themselves.")
             }
         }
-        .navigationTitle("Galleries")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { choosing = true } label: { Image(systemName: "plus") }
-                    .accessibilityLabel("Publish an album")
-                    .disabled(!configured)
-            }
+        .listStyle(.plain)
+        .onChange(of: add, initial: true) { _, a in
+            guard case .gallery(let album) = a else { return }
+            add = nil
+            if let album { publishing = album } else if configured { choosing = true }
         }
         // Its own task: SwiftUI cancels a refresh's task when the list redraws mid-way,
         // which cancelled these requests and left half-loaded state behind.
         .refreshable { await Task { await load() }.value }
-        .task {
-            await load()
-            if let a = publishAlbum, !autoOpened { autoOpened = true; publishing = a }
-        }
+        .task { await load() }
         .toast($toast)
         .sheet(item: $qr) { t in QRSheet(target: t).environmentObject(app) }
         .sheet(item: $publishing) { a in PublishSheet(album: a) { t in targets.insert(t, at: 0); toast = "Publishing \(t.name)…"; Task { try? await Task.sleep(nanoseconds: 1_500_000_000); await load() } }.environmentObject(app) }
-        .confirmationDialog("Publish which album?", isPresented: $choosing, titleVisibility: .visible) {
-            ForEach(albums.ordered.filter { a in !targets.contains { $0.album_id == a.id } }.prefix(20)) { a in
-                Button(a.name) { publishing = a }
+        .sheet(isPresented: $choosing) {
+            TraySourceSheet(title: "Publish which album?", none: false, without: Set(targets.map(\.album_id))) { id in
+                guard let a = albums.albums.first(where: { $0.id == id }) else { return }
+                // the next sheet only comes once this one is gone
+                Task { try? await Task.sleep(nanoseconds: 500_000_000); publishing = a }
             }
         }
         .confirmationDialog("Unpublish?", isPresented: Binding(get: { unpublishing != nil }, set: { if !$0 { unpublishing = nil } }), titleVisibility: .visible) {
@@ -170,6 +166,11 @@ struct GalleriesView: View {
                 if let t = reissuing { Task { await run("New link on its way") { try await $0.reissueLink(t.id) } } }
             }
         } message: { Text("The old link stops working — how you take back a link sent to the wrong person.") }
+    }
+
+    private var shown: [GalleryTarget] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        return q.isEmpty ? targets : targets.filter { $0.name.localizedCaseInsensitiveContains(q) }
     }
 
     private func row(_ t: GalleryTarget) -> some View {
@@ -211,6 +212,7 @@ struct GalleriesView: View {
         }
         .padding(.vertical, 4)
         .contextMenu {
+            Button { app.albumsPath.append(.place(.album(t.album_id, t.album_name ?? t.name))) } label: { Label("Show Its Photos", systemImage: "photo.on.rectangle") }
             Button { Task { await run("Sync started") { try await $0.syncGallery(t.id) } } } label: { Label("Sync Now", systemImage: "arrow.triangle.2.circlepath") }
             Button { Task { await run(t.full_res ? "Web size only" : "Full resolution offered") { try await $0.updateGallery(t.id, fullRes: !t.full_res) } } } label: {
                 Label(t.full_res ? "Stop Offering Full Resolution" : "Offer Full-Resolution Downloads", systemImage: "arrow.down.circle")

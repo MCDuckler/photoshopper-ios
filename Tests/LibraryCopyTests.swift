@@ -97,7 +97,12 @@ final class LibraryCopyTests: XCTestCase {
         // the album with only a JPEG is left out, the empty one is there to be filled
         XCTAssertEqual(store.albums.map(\.id), [1, 3, 4])
         XCTAssertEqual(store.count(store.albums[0]), 2)
-        XCTAssertEqual(store.folders, [Folder(path: "2025/trip", count: 1), Folder(path: "2026/day", count: 2)])
+        let tree = store.copy.folderTree()
+        XCTAssertEqual(tree.children(of: "").map(\.path), ["2026", "2025"])
+        XCTAssertEqual(tree.children(of: "2025").map { [$0.name, "\($0.count)", "\($0.own)"] }, [["trip", "1", "1"]])
+        XCTAssertEqual(tree["2026"].map { [$0.count, $0.own] }, [2, 0])
+        XCTAssertEqual(tree[""]?.count, 3)
+        XCTAssertEqual(tree.search("RIP").map(\.path), ["2025/trip"])
         XCTAssertEqual(ids(store, .folder("2025")), ["d"])
         XCTAssertEqual(ids(store, .folder("202")), [])
     }
@@ -246,6 +251,40 @@ final class LibraryCopyTests: XCTestCase {
         XCTAssertEqual(store.state, .ready)
     }
 
+    func testAlbumCards() async {
+        let s = server()
+        s.albumRows[0].cover_id = "d"
+        s.albumRows[2].pinned = true
+        s.albumRows.append(Album(id: 5, name: "Old", count: 0, published: 0, cover_id: "j"))
+        s.inAlbum[5] = ["d", "j"]
+        let store = LibraryStore(db: LibraryDB(path: file()))
+        await store.sync(s)
+        let cards = store.copy.albumCards()
+        XCTAssertEqual(cards.map(\.album.name), ["Mixed", "Empty", "By hand", "Old"], "without the one that holds only a JPEG")
+        XCTAssertEqual(cards.map(\.count), [2, 0, 3, 1])
+        XCTAssertEqual(cards.map { $0.cover?.id }, ["d", nil, "d", "d"], "a JPEG is no cover here")
+        let shelves = AlbumShelf.shelves(cards)
+        XCTAssertEqual(shelves.map(\.title), ["Pinned", "2026", "2025"])
+        XCTAssertEqual(shelves[1].cards.map(\.album.name), ["By hand", "Mixed"], "same newest photo: by name")
+        XCTAssertEqual(AlbumShelf.shelves(cards, search: " mix ").map(\.title), ["2026"])
+        XCTAssertEqual(AlbumShelf.shelves(cards.filter { $0.album.pinned != true } + [AlbumCard(album: album(9, "New"), count: 0, cover: nil, latest: nil)]).last?.title, "Empty")
+    }
+
+    func testDaysToSort() async {
+        let s = server(), store = LibraryStore(db: LibraryDB(path: file()))
+        await store.sync(s)
+        // a (★3) and b on 14 June, c rejected on its own day, d unrated, e hidden
+        var days = store.copy.sortDays()
+        XCTAssertEqual(days.map(\.key), ["2026:06:14", "2025:01:01"])
+        XCTAssertEqual(days.map { [$0.left, $0.total] }, [[1, 2], [1, 1]])
+        XCTAssertEqual(days.map(\.cover.id), ["b", "d"])
+        XCTAssertEqual(days[0].album, "By hand")
+        XCTAssertEqual(days[0].done, 0.5)
+        store.rate(["b"], -1)
+        days = store.copy.sortDays()
+        XCTAssertEqual(days.map(\.key), ["2025:01:01"])
+    }
+
     func testSearchAndFilters() async {
         let s = server(), store = LibraryStore(db: LibraryDB(path: file()))
         await store.sync(s)
@@ -255,7 +294,63 @@ final class LibraryCopyTests: XCTestCase {
     }
 }
 
+final class PeriodTests: XCTestCase {
+    private let list = [photo("a", "2026:06:14 10:00:00"), photo("b", "2026:06:14 09:00:00", rating: 4), photo("c", "2026:06:02 09:00:00", rating: 4),
+                        photo("d", "2025:06:30 09:00:00"), photo("e", "2025:03:01 09:00:00"), photo("f", nil)]
+
+    func testRuns() {
+        XCTAssertEqual(Period.of(list, Period.day).map(\.key), ["2026:06:14", "2026:06:02", "2025:06:30", "2025:03:01", ""])
+        let months = Period.of(list, Period.month)
+        XCTAssertEqual(months.map(\.count), [3, 1, 1, 1])
+        XCTAssertEqual(months[0].cover.id, "b", "the best rated, the first of equals")
+        XCTAssertEqual(Period.of(list, Period.year).map(\.key), ["2026", "2025", ""])
+        // in any other order every month still comes up once
+        XCTAssertEqual(Period.of([list[0], list[3], list[1]], Period.month).map(\.count), [2, 1])
+    }
+
+    func testNames() {
+        let now = ISO8601DateFormatter().date(from: "2026-12-27T12:00:00Z")!
+        XCTAssertEqual(Period.name("2026:06:14", now: now), "Sunday, 14 June")
+        XCTAssertEqual(Period.name("2014:01:01", now: now), "Wednesday, 1 January 2014")
+        XCTAssertEqual(Period.name("2025:06", now: now), "June 2025")
+        XCTAssertEqual(Period.name("2025", now: now), "2025")
+        XCTAssertEqual(Period.name("", now: now), "Undated")
+        XCTAssertEqual(Period.name("2025:00:00", now: now), "2025")
+    }
+
+    func testSearch() {
+        let m = Period.of(list, Period.month)
+        func find(_ s: String) -> [String] { Period.search(s, months: m).map(\.key) }
+        XCTAssertEqual(find("june"), ["2026:06", "2025:06"])
+        XCTAssertEqual(find("Jun 2025"), ["2025:06"])
+        XCTAssertEqual(find("2025 mar"), ["2025:03"])
+        XCTAssertEqual(find("ma"), [])
+        XCTAssertEqual(find("mars"), [])
+        XCTAssertEqual(find("3 june"), [])
+        XCTAssertEqual(find("2025 2026"), [])
+        XCTAssertEqual(Period.search("2026", months: m), [Period(key: "2026", count: 3, cover: list[1])])
+    }
+}
+
 final class GridLayoutTests: XCTestCase {
+    func testJumpsAndYears() {
+        let keys = [("2026:06:14", 300), ("2026:05:01", 300), ("2025:12:31", 5), ("2024:01:01", 400), ("", 3)]
+        let g = GridLayout(aspects: Array(repeating: 1.5, count: 1008), keys: keys, width: 375, target: 120, lead: 100)
+        XCTAssertEqual(g.sections[0].top, 100)
+        XCTAssertEqual(g.section(for: "2026:06"), 0)
+        XCTAssertEqual(g.section(for: "2026:05"), 1)
+        XCTAssertEqual(g.section(for: "2025"), 2)
+        XCTAssertEqual(g.section(for: "2025:07"), 3, "no photo then: the next older one")
+        XCTAssertEqual(g.section(for: "2020"), 4)
+        let up = GridLayout(aspects: Array(repeating: 1.5, count: 9), keys: [("2024:01:01", 3), ("2026:01:01", 6)], width: 375, target: 120)
+        XCTAssertEqual(up.section(for: "2025"), 1)
+        let y = g.years(track: 500, scroll: g.height - 600)
+        XCTAssertEqual(y.map(\.year), ["2026", "2025"], "2024 begins too close below 2025")
+        XCTAssertTrue(y.allSatisfy { $0.y >= 0 && $0.y <= 500 })
+        XCTAssertEqual(GridLayout(aspects: [], keys: [], width: 375, target: 120, lead: 80).height, 80)
+        XCTAssertNil(GridLayout(aspects: [], keys: [], width: 375, target: 120).section(for: "2026"))
+    }
+
     func testRowsFillTheWidthInOrder() {
         let a: [CGFloat] = (0..<500).map { [1.5, 0.67, 1.5, 1.78, 1, 8, 0][$0 % 7] }
         let g = GridLayout(aspects: a, keys: [("2026:06", 200), ("2026:05", 1), ("2026:04", 299)], width: 375, target: 120)

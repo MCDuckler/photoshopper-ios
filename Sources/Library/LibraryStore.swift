@@ -36,7 +36,6 @@ final class LibraryStore: ObservableObject {
     private(set) var copy = LibraryCopy()
     /// RAWs to see per album.
     private(set) var counts: [Int: Int] = [:]
-    private var folderCache: [Folder]?
 
     /// Set by the app: what this phone calls itself, and its changes not sent yet.
     var own = ""
@@ -62,14 +61,6 @@ final class LibraryStore: ObservableObject {
     /// Albums worth listing here: those with RAWs, and empty ones (to fill).
     var albums: [Album] { copy.complete ? copy.albums.filter { (counts[$0.id] ?? 0) > 0 || $0.count == 0 } : copy.albums }
 
-    var folders: [Folder] {
-        guard copy.complete else { return [] }
-        if let f = folderCache { return f }
-        let f = copy.folders()
-        folderCache = f
-        return f
-    }
-
     // MARK: opening
 
     /// The copy from disk. Quick, and only the first call does it.
@@ -91,7 +82,6 @@ final class LibraryStore: ObservableObject {
     }
 
     private func tell() {
-        folderCache = nil
         counts = copy.albumCounts()
         changed.send(())
     }
