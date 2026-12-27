@@ -33,12 +33,24 @@ struct SearchView: View {
         }
     }
 
-    @ViewBuilder private var results: some View {
-        if lib.filtered {
-            let hits = hits
-            PhotoPane(lib: lib, lead: hits.isEmpty ? nil : (AnyView(HitList(hits: hits) { typing = false; go($0) }.environmentObject(app)), HitList.height(hits.count)),
-                      quiet: !hits.isEmpty)
-        } else { suggestions }
+    /// The suggestions stay in place under the results: taking the scroll view away with the first
+    /// letter took the keyboard with it.
+    private var results: some View {
+        ZStack {
+            suggestions
+                .opacity(lib.filtered ? 0 : 1)
+                .allowsHitTesting(!lib.filtered)
+                .accessibilityHidden(lib.filtered)
+            if lib.filtered {
+                let hits = hits
+                PhotoPane(lib: lib, lead: hits.isEmpty ? nil : (AnyView(HitList(hits: hits) { typing = false; go($0) }.environmentObject(app)), HitList.height(hits.count)),
+                          quiet: !hits.isEmpty)
+            }
+        }
+        .onChange(of: lib.search.text) { old, new in
+            // the first letter swaps what is below the field, the field keeps the keyboard
+            if old.isEmpty != new.isEmpty { typing = true }
+        }
     }
 
     // MARK: places
