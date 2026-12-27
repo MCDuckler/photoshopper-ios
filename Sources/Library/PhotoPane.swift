@@ -136,18 +136,18 @@ struct PhotoPane: View {
                 Button("None") { lib.selected.removeAll() }
             }
             .font(.custom("Helvetica Neue", size: 13))
-            HStack(spacing: 18) {
+            HStack(spacing: 0) {
                 Menu {
                     Button { showAlbumPicker = true } label: { Label("Add to Album…", systemImage: "rectangle.stack.badge.plus") }
                     Button { boardPick = BoardPick(photos: ordered(lib.selected)) } label: { Label("Add to Board…", systemImage: "square.on.square.dashed") }
                     if case .album(let aid, let aname) = lib.scope {
                         Button(role: .destructive) { removeFromAlbum(aid, aname) } label: { Label("Remove from \(aname)", systemImage: "minus.circle") }
                     }
-                } label: { Label("Album", systemImage: "rectangle.stack.badge.plus") }
+                } label: { BarLabel(title: "Album", icon: "rectangle.stack.badge.plus") }
                 Menu {
                     Button { Task { await exportSelection(share: true) } } label: { Label("Share (web size)…", systemImage: "square.and.arrow.up") }
                     Button { Task { await exportSelection(share: false) } } label: { Label("Save to Photos (full)", systemImage: "square.and.arrow.down") }
-                } label: { Label("Export", systemImage: "square.and.arrow.up") }
+                } label: { BarLabel(title: "Export", icon: "square.and.arrow.up") }
                     .disabled(exporting != nil)
                 Menu {
                     ForEach((1...5).reversed(), id: \.self) { n in
@@ -155,7 +155,7 @@ struct PhotoPane: View {
                     }
                     Button("Clear rating") { rateSelection(0) }
                     Button("Reject", role: .destructive) { rateSelection(-1) }
-                } label: { Label("Rate", systemImage: "star") }
+                } label: { BarLabel(title: "Rate", icon: "star") }
                 Menu {
                     Button { Task { await batchPaste() } } label: { Label("Paste Edits", systemImage: "doc.on.clipboard") }
                         .disabled(EditClipboard.value == nil)
@@ -175,11 +175,9 @@ struct PhotoPane: View {
                         }
                     } label: { Label("Film", systemImage: "film") }
                     Button(role: .destructive) { confirmClear = true } label: { Label("Reset Edits", systemImage: "arrow.counterclockwise") }
-                } label: { Label("Edits", systemImage: "slider.horizontal.3") }
-                Menu { moreMenu } label: { Label("More", systemImage: "ellipsis.circle") }
-                Spacer()
+                } label: { BarLabel(title: "Edits", icon: "slider.horizontal.3") }
+                Menu { moreMenu } label: { BarLabel(title: "More", icon: "ellipsis.circle") }
             }
-            .font(.custom("Helvetica Neue", size: 13).weight(.medium))
             .disabled(lib.selected.isEmpty)
             HStack(spacing: 10) {
                 Menu {
@@ -341,4 +339,19 @@ struct PhotoPane: View {
     }
 
     private func flash(_ s: String) { toast = s }
+}
+
+/// An action of the selection bar: its name under its icon, five of them side by side on the
+/// smallest iPhone.
+private struct BarLabel: View {
+    let title: String
+    let icon: String
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Image(systemName: icon).font(.system(size: 18)).frame(height: 22)
+            Text(title).font(.custom("Helvetica Neue", size: 11).weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
+        }
+        .frame(maxWidth: .infinity).contentShape(Rectangle())
+    }
 }

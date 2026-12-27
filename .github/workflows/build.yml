@@ -86,7 +86,7 @@ jobs:
           udid="$(xcrun simctl create p3k com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation "$runtime")"
           code=0
           xcodebuild test -project Photoshopper3000.xcodeproj -scheme P3KScreens -destination "id=$udid" -derivedDataPath build-screens \
-            -resultBundlePath screens.xcresult CODE_SIGNING_ALLOWED=NO > screens.log 2>&1 || code=1
+            -resultBundlePath screens.xcresult CURRENT_PROJECT_VERSION="${{ steps.v.outputs.build }}" CODE_SIGNING_ALLOWED=NO > screens.log 2>&1 || code=1
           xcrun xcresulttool export attachments --path screens.xcresult --output-path screens || true
           [ $code = 0 ] || { grep -E "error:|failed|\*\* TEST" screens.log | head -40; echo "::error::walking through the app failed"; exit 1; }
 

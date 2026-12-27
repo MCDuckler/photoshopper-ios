@@ -37,7 +37,7 @@ final class ScreensTests: XCTestCase {
     }
 
     private func text(starting s: String) -> XCUIElement {
-        app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", s)).firstMatch
+        app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH[c] %@", s)).firstMatch
     }
 
     func testLibrary() {
@@ -47,11 +47,13 @@ final class ScreensTests: XCTestCase {
         app.swipeUp()
         app.swipeUp()
         shot("Library scrolled")
-        let handle = app.otherElements["scrubber"]
-        if handle.exists {
-            // the element is the whole track; the handle is near its top
-            let from = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.1))
-            from.press(forDuration: 0.1, thenDragTo: handle.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.6)),
+        // it goes a moment after scrolling, so scroll again and take it at once
+        app.swipeUp()
+        let track = app.descendants(matching: .any)["scrubber"].firstMatch
+        if track.exists {
+            let f = track.frame, top = app.coordinate(withNormalizedOffset: .zero)
+            top.withOffset(CGVector(dx: f.maxX - 10, dy: f.minY + 34))
+                .press(forDuration: 0.1, thenDragTo: top.withOffset(CGVector(dx: f.maxX - 10, dy: f.midY)),
                        withVelocity: .slow, thenHoldForDuration: 0.5)
             shot("Library scrubbed")
         } else { XCTFail("no scrubber") }
@@ -83,7 +85,7 @@ final class ScreensTests: XCTestCase {
     func testAlbums() {
         there(photo, "photos", 60)
         tab("Albums")
-        there(text(starting: "PINNED").exists ? text(starting: "PINNED") : text(starting: "Pinned"), "pinned albums", 60)
+        there(text(starting: "Pinned"), "pinned albums", 60)
         shot("Albums")
         app.swipeUp()
         shot("Albums by year")
@@ -120,9 +122,9 @@ final class ScreensTests: XCTestCase {
         there(first, "a day to sort", 60)
         shot("To Sort")
         first.tap()
-        there(app.buttons["Reject"], "the deck")
+        there(app.buttons["Reject"].firstMatch, "the deck")
         shot("The deck")
-        app.buttons["Reject"].tap()
+        app.buttons["Reject"].firstMatch.tap()
         shot("One rejected")
         app.buttons["Close"].tap()
         shot("To Sort after one")
