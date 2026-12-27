@@ -92,6 +92,17 @@ struct SliderPanel: View {
                 HStack {
                     Text(spec.label.uppercased()).font(.custom("Helvetica Neue", size: 11).weight(.bold)).tracking(1.4)
                     Spacer()
+                    if AutoPart.offers(key) {
+                        Button { Task { await m.auto(.one(key)) } } label: {
+                            Text("AUTO").font(.custom("Helvetica Neue", size: 10).weight(.bold)).tracking(1.1)
+                                .padding(.horizontal, 10).padding(.vertical, 5)
+                                .background(Color.white.opacity(0.1), in: Capsule())
+                                .padding(.vertical, 6).contentShape(Rectangle()).padding(.vertical, -6)
+                        }
+                        .buttonStyle(Pressable())
+                        .disabled(m.autoBusy)
+                        .accessibilityLabel("Auto \(AutoPart.one(key).name)")
+                    }
                     Text(spec.text(v)).font(.custom("Helvetica Neue", size: 13).weight(.medium)).monospacedDigit()
                         .foregroundStyle(m.recipe.isDefault(key) ? .secondary : Theme.red)
                 }
@@ -103,6 +114,58 @@ struct SliderPanel: View {
             }
             .padding(.vertical, 8)
         }
+    }
+}
+
+/// Auto: how strongly it applies, light or color alone, and what it has learned.
+struct AutoPanel: View {
+    @ObservedObject var m: EditorModel
+    private static let dial = SliderSpec(key: "auto_strength", label: "Auto strength", icon: "wand.and.stars", min: 0, max: AutoRun.most * 100, dp: 0, unit: "%", defaultValue: 100)
+
+    var body: some View {
+        VStack(spacing: 10) {
+            if let k = m.autoStrength {
+                VStack(spacing: 6) {
+                    HStack {
+                        Text("AUTO STRENGTH").font(.custom("Helvetica Neue", size: 11).weight(.bold)).tracking(1.4)
+                        Spacer()
+                        Text("\(Int((k * 100).rounded()))%").font(.custom("Helvetica Neue", size: 13).weight(.medium)).monospacedDigit()
+                            .foregroundStyle(k > 0.005 ? Theme.red : .secondary)
+                    }
+                    .padding(.horizontal, 20)
+                    Ruler(spec: Self.dial, value: k * 100, onChange: { m.turnAuto(to: $0 / 100) }, onEnd: { m.autoTurned() })
+                }
+            } else {
+                Theme.meta(m.autoBusy ? "Looking at the photo…" : m.autoRun != nil ? "This photo is fine as it is." : "Light for the finished picture, and color only for a clear cast.")
+                    .multilineTextAlignment(.center).padding(.horizontal, 20)
+            }
+            HStack(spacing: 8) {
+                run("Auto", .all)
+                run("Light", .light)
+                run("Color", .color)
+                Menu {
+                    Section(m.taste?.says(film: m.recipe.hasFilm) ?? "Learns from your corrections") {
+                        Button(role: .destructive) { Task { await m.forgetTaste() } } label: { Label("Forget What Auto Learned", systemImage: "arrow.counterclockwise") }
+                            .disabled(m.taste?.any != true)
+                    }
+                } label: { Image(systemName: "ellipsis").font(.system(size: 13, weight: .bold)).frame(width: 34, height: 32).background(Color.white.opacity(0.1), in: Capsule()) }
+                .accessibilityLabel("What Auto learned")
+            }
+            .foregroundStyle(.white)
+        }
+        .padding(.vertical, 10)
+        .task { await m.loadTaste() }
+    }
+
+    private func run(_ title: String, _ part: AutoPart) -> some View {
+        Button { Task { await m.auto(part) } } label: {
+            Text(title.uppercased()).font(.custom("Helvetica Neue", size: 11).weight(.bold)).tracking(1.1)
+                .padding(.horizontal, 14).frame(height: 32)
+                .background(Color.white.opacity(0.1), in: Capsule())
+        }
+        .buttonStyle(Pressable())
+        .disabled(m.autoBusy)
+        .accessibilityLabel(part == .all ? "Run Auto" : "Auto \(title)")
     }
 }
 

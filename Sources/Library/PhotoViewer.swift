@@ -18,6 +18,8 @@ struct PhotoViewer: View {
     @State private var info: PickerTarget?
     @State private var denoise: PickerTarget?
     @State private var boardFor: PickerTarget?
+    @State private var export: ExportTarget?
+    @State private var said: String?
 
     init(lib: LibraryModel, index: Int, flash: @escaping (String) -> Void) {
         self.lib = lib
@@ -65,11 +67,15 @@ struct PhotoViewer: View {
                 .sheet(item: $denoise) { t in DenoiseSheet(ids: [t.id]) { flash($0) }.environmentObject(app) }
                 .sheet(item: $boardFor) { t in BoardPicker(photoIDs: [t.id]) { flash($0) }.environmentObject(app) }
                 .sheet(item: $albumFor) { t in AlbumPicker(photoIDs: [t.id]) { flash($0) }.environmentObject(app) }
+                .fullScreenCover(item: $export) { t in
+                    if let api = app.api { ExportScreen(api: api, photos: t.photos) { said = $0 } }
+                }
                 .fullScreenCover(item: $editing) { t in
                     if let api = app.api { EditorView(api: api, items: t.items, index: t.index).environmentObject(app) }
                 }
             }
         }
+        .toast($said, bottom: 130)
         // the photo left this list (hidden, deleted, here or elsewhere): next one, or close
         .onChange(of: lib.revision) { _, _ in if ids.indices.contains(index) { settle(ids[index]) } }
     }
@@ -82,6 +88,9 @@ struct PhotoViewer: View {
                     .font(.custom("Helvetica Neue", size: 11)).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
+            Button { exportNow(p) } label: { Image(systemName: "square.and.arrow.up") }
+                .accessibilityLabel("Export")
+                .padding(.trailing, 14)
             Button { edit(p) } label: { Image(systemName: "slider.horizontal.3") }
                 .accessibilityLabel("Edit")
                 .padding(.trailing, 14)
@@ -155,6 +164,11 @@ struct PhotoViewer: View {
         for j in [index + 1, index - 1, index + 2] where ids.indices.contains(j) {
             if let p = lib.photo(ids[j]) { ImageLoader.shared.prefetch(api.preview(p)) }
         }
+    }
+
+    private func exportNow(_ p: PhotoItem) {
+        guard let api = app.api else { return }
+        export = ExportTarget(photos: [ExportPhoto(id: p.id) { await ImageLoader.shared.image(api.preview(p)) }])
     }
 
     private func edit(_ p: PhotoItem) {

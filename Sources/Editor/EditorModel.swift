@@ -17,7 +17,7 @@ enum EditCategory: String, CaseIterable, Identifiable {
 }
 
 enum EditTool: Hashable {
-    case slider(String), curve, hsl, mixer, splitColors, auto, autoLight
+    case slider(String), curve, hsl, mixer, splitColors, auto
 
     var label: String {
         switch self {
@@ -27,7 +27,6 @@ enum EditTool: Hashable {
         case .mixer: return "B&W mix"
         case .splitColors: return "Split colors"
         case .auto: return "Auto"
-        case .autoLight: return "Auto light"
         }
     }
     var icon: String {
@@ -38,7 +37,6 @@ enum EditTool: Hashable {
         case .mixer: return "slider.horizontal.3"
         case .splitColors: return "circle.lefthalf.filled.righthalf.striped.horizontal"
         case .auto: return "wand.and.stars"
-        case .autoLight: return "wand.and.rays"
         }
     }
 }
@@ -92,6 +90,14 @@ final class EditorModel: ObservableObject {
     @Published var showHistogram = false { didSet { if showHistogram { scheduleHistogram() } } }
     @Published var rating: Int
 
+    // Auto
+    /// The run on this photo; its strength is read off the settings.
+    @Published private(set) var autoRun: AutoRun?
+    @Published private(set) var autoBusy = false
+    @Published private(set) var taste: AutoTaste?
+    /// The settings that follow the strength dial while it is dragged.
+    private var turning: Set<String>?
+
     @Published var toast: String?
 
     private var history: [Recipe] = []
@@ -136,6 +142,8 @@ final class EditorModel: ObservableObject {
         liveKey = nil
         plainInput = nil
         printTask?.cancel()
+        autoRun = nil
+        turning = nil
         let id = item.id
         Task { await api.prepare(id) }
 
@@ -177,6 +185,7 @@ final class EditorModel: ObservableObject {
     func go(_ delta: Int) async {
         let j = index + delta
         guard items.indices.contains(j) else { return }
+        learn()
         await flushSave()
         index = j
         item = items[j]
@@ -471,17 +480,58 @@ final class EditorModel: ObservableObject {
 
     // MARK: actions
 
-    func auto(toneOnly: Bool) async {
+    func auto(_ part: AutoPart) async {
+        guard loaded, !autoBusy else { return }
+        autoBusy = true
+        defer { autoBusy = false }
+        let id = item.id
         do {
-            let s = try await api.auto(item.id, recipe: recipe.json, toneOnly: toneOnly)
-            guard !s.isEmpty else { toast = "Nothing to suggest"; return }
-            for (k, v) in s { recipe.raw[k] = v }
+            // the exposure alone: the others stay as they are, so it has to suit them
+            let says = try await api.auto(id, recipe: recipe.json, lightOnly: part == .light, tones: part != .one("exposure"))
+            guard id == item.id else { return }
+            guard let run = AutoRun(now: recipe, last: autoRun, says: says, part: part) else { toast = "\(part.name): nothing to change"; return }
+            autoRun = run
+            turning = nil
+            var r = recipe
+            run.apply(to: &r)
+            guard r != recipe else { toast = "\(part.name): nothing to change"; return }
+            recipe = r
             commit()
-            if toneOnly {
-                toast = String(format: "Auto light · exposure %+.2f · brightness %+.2f", recipe.num("exposure"), recipe.num("brightness"))
-            } else { toast = "Auto applied" }
             Haptics.success()
-        } catch { toast = error.localizedDescription }
+        } catch { if id == item.id { toast = "Auto didn't work: \(error.localizedDescription)" } }
+    }
+
+    /// How strongly Auto applies now, 0…1.5; nil when it hasn't run or had nothing to move.
+    var autoStrength: Double? { autoRun?.strength(in: recipe) }
+
+    func turnAuto(to k: Double) {
+        guard let run = autoRun else { return }
+        let held = turning ?? run.held(in: recipe)
+        turning = held
+        var r = recipe
+        run.turn(&r, held: held, to: k)
+        guard r != recipe else { return }
+        recipe = r
+        commit(history: false)
+    }
+
+    func autoTurned() {
+        turning = nil
+        endGesture()
+    }
+
+    /// The photo is left: what was corrected after Auto teaches it.
+    func learn() {
+        guard let l = autoRun?.lesson(recipe) else { return }
+        autoRun = nil
+        Task { if let t = try? await api.autoLearn(film: l.film, by: l.by) { taste = t } }
+    }
+
+    func loadTaste() async { if let t = try? await api.autoTaste() { taste = t } }
+
+    func forgetTaste() async {
+        do { taste = try await api.autoForget(); toast = "Auto forgot what it learned" }
+        catch { toast = "Couldn't reset Auto: \(error.localizedDescription)" }
     }
 
     func rate(_ r: Int) {

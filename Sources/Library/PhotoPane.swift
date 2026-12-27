@@ -31,6 +31,8 @@ struct PhotoPane: View {
     @State private var adjustingDates: [String]?
     @State private var denoising: [String]?
     @State private var boardPick: BoardPick?
+    @State private var export: ExportTarget?
+    @State private var matching: BoardPick?
     @ObservedObject private var films = FilmCatalog.shared
     @ObservedObject private var store = LibraryStore.shared
 
@@ -59,6 +61,7 @@ struct PhotoPane: View {
                 .ignoresSafeArea()
         }
         .overlay { overlayState }
+        .overlay(alignment: .bottom) { BatchAutoBar().padding(.bottom, 12 + (lib.selecting ? 0 : below)) }
         .safeAreaInset(edge: .bottom) { if lib.selecting { selectionBar } }
     }
 
@@ -98,6 +101,12 @@ struct PhotoPane: View {
             .sheet(isPresented: $showAlbumPicker) {
                 AlbumPicker(photoIDs: ordered(lib.selected)) { msg in flash(msg); lib.endSelection() }
                     .environmentObject(app)
+            }
+            .sheet(item: $matching) { t in
+                MatchSheet(photos: t.photos.compactMap { lib.photo($0) }) { id in auto(t.photos, like: id) }.environmentObject(app)
+            }
+            .fullScreenCover(item: $export) { t in
+                if let api = app.api { ExportScreen(api: api, photos: t.photos) { finished($0) } }
             }
             .fullScreenCover(item: $viewer) { t in
                 PhotoViewer(lib: lib, index: t.id) { msg in flash(msg) }
@@ -145,6 +154,7 @@ struct PhotoPane: View {
                     }
                 } label: { BarLabel(title: "Album", icon: "rectangle.stack.badge.plus") }
                 Menu {
+                    Button { exportFramed() } label: { Label("For Story, Post…", systemImage: "aspectratio") }
                     Button { Task { await exportSelection(share: true) } } label: { Label("Share (web size)…", systemImage: "square.and.arrow.up") }
                     Button { Task { await exportSelection(share: false) } } label: { Label("Save to Photos (full)", systemImage: "square.and.arrow.down") }
                 } label: { BarLabel(title: "Export", icon: "square.and.arrow.up") }
@@ -157,6 +167,13 @@ struct PhotoPane: View {
                     Button("Reject", role: .destructive) { rateSelection(-1) }
                 } label: { BarLabel(title: "Rate", icon: "star") }
                 Menu {
+                    Menu {
+                        Button { auto(ordered(lib.selected)) } label: { Label("Auto", systemImage: "wand.and.stars") }
+                        Button { auto(ordered(lib.selected), lightOnly: true) } label: { Label("Light Only", systemImage: "sun.max") }
+                    } label: { Label("Auto", systemImage: "wand.and.stars") }
+                    Button { matching = BoardPick(photos: ordered(lib.selected)) } label: { Label("Match to One Photo…", systemImage: "equal.square") }
+                        .disabled(lib.selected.count < 2)
+                    Divider()
                     Button { Task { await batchPaste() } } label: { Label("Paste Edits", systemImage: "doc.on.clipboard") }
                         .disabled(EditClipboard.value == nil)
                     Menu {
@@ -213,6 +230,20 @@ struct PhotoPane: View {
         else { Outbox.shared.albumRemove(id, ids) }
         flash("\(ids.count) removed from \(name)")
         lib.endSelection()
+    }
+
+    private func auto(_ ids: [String], lightOnly: Bool = false, like: String? = nil) {
+        guard let api = app.api else { return }
+        guard !BatchAuto.shared.running else { flash("Still adjusting"); return }
+        BatchAuto.shared.start(ids, lightOnly: lightOnly, like: like, api: api)
+        lib.endSelection()
+    }
+
+    private func exportFramed() {
+        guard let api = app.api else { return }
+        let ids = ordered(lib.selected)
+        if ids.count > 200 { flash("The first 200 of \(ids.count)") }
+        export = ExportTarget(photos: ids.prefix(200).compactMap { lib.photo($0) }.map { p in ExportPhoto(id: p.id) { await ImageLoader.shared.image(api.preview(p)) } })
     }
 
     /// Render each selected photo with its edit, then share the files or add them to Photos.

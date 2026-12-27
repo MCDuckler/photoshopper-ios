@@ -1,5 +1,5 @@
 """A stand-in for the Photoshopper engine, just enough to look at the app: made-up photos
-(coloured gradients), albums, folders, a board and a gallery. Nothing is kept.
+(coloured gradients), albums, folders, a board and a gallery. Edits are kept while it runs.
 
     python3 server.py 8199
 """
@@ -46,6 +46,7 @@ def library():
 PHOTOS, ALBUMS = library()
 BY_ID = {p["id"]: p for p in PHOTOS}
 PNG = {}
+EDITS = {p["id"]: {} for p in PHOTOS if p["has_edit"]}
 
 
 def public(o):
@@ -98,6 +99,8 @@ class Handler(BaseHTTPRequestHandler):
             p = BY_ID.get(m[1])
             if not p:
                 return self.reply({"detail": "no photo"}, code=404)
+            if m[2] == "edit":
+                return self.reply({"recipe": EDITS[p["id"]], "preset_id": None}) if p["id"] in EDITS else self.reply({"detail": "no edit"}, code=404)
             if "thumb" in m[2]:
                 return self.reply(picture(p, 96), "image/png")
             if "preview" in m[2]:
@@ -106,6 +109,8 @@ class Handler(BaseHTTPRequestHandler):
         if m := re.fullmatch(r"/api/albums/(\d+)", path):
             a = next((a for a in ALBUMS if a["id"] == int(m[1])), None)
             return self.reply({**public(a), "members": a["_ids"]}) if a else self.reply({}, code=404)
+        if path == "/api/auto/taste":
+            return self.reply({"film": {"corrections": 9, "lean": -0.3}, "plain": {"corrections": 0, "lean": 0}})
         if path == "/api/health":
             return self.reply({"ok": True, "service": "Photoshopper3000", "version": "screens", "library": 1})
         if path == "/api/changes":
@@ -159,6 +164,25 @@ class Handler(BaseHTTPRequestHandler):
         if urlparse(self.path).path == "/api/ops":
             ops = json.loads(body)["ops"]
             return self.reply({"results": [{"client_op_id": o["client_op_id"], "applied": True} for o in ops], "head": 1})
+        path = urlparse(self.path).path
+        if m := re.fullmatch(r"/api/photos/(\w{16})/(\w+)", path):
+            p = BY_ID[m[1]]
+            if m[2] == "edit" and self.command == "PUT":
+                EDITS[p["id"]] = json.loads(body)
+                return self.reply({"updated_at": time.time()})
+            if m[2] == "edit" and self.command == "DELETE":
+                EDITS.pop(p["id"], None)
+            if m[2] in ("render", "preview_edit"):
+                return self.reply(picture(p, 1080 if m[2] == "render" else 600), "image/png")
+            if m[2] in ("auto", "auto_tone"):
+                light = {"exposure": 0.45, "highlights": -0.3, "shadows": 0.25}
+                return self.reply({"suggestion": light if m[2] == "auto_tone" else {**light, "wb_temp": 5200, "wb_tint": 0.05}, "film": False, "lean": 0})
+            if m[2] == "film_print":
+                return self.reply({"detail": "no film here"}, code=422)
+        if path == "/api/auto":
+            ids = json.loads(body)["photo_ids"]
+            return self.reply({"id": "auto1", "state": "done", "done": len(ids), "total": len(ids), "errored": 0, "error": None,
+                               "items": [{"id": i, "recipe": {"exposure": 0.3}} for i in ids]})
         self.reply({"ok": True})
 
     do_PATCH = do_PUT = do_DELETE = do_POST

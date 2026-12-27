@@ -109,6 +109,75 @@ final class ScreensTests: XCTestCase {
         shot("Viewer")
     }
 
+    private var photos: [XCUIElement] {
+        app.descendants(matching: .any).matching(identifier: "photo").allElementsBoundByIndex.filter { $0.isHittable }
+    }
+
+    func testExport() {
+        there(photo, "photos", 60)
+        // one lying and one standing
+        let all = photos
+        guard let lying = all.first(where: { $0.frame.width > $0.frame.height }), let standing = all.first(where: { $0.frame.width < $0.frame.height }) else { return XCTFail("no two shapes") }
+        app.buttons["Select"].tap()
+        lying.tap()
+        standing.tap()
+        app.buttons["Export"].firstMatch.tap()
+        shot("Export menu")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'For Story'")).firstMatch.tap()
+        let page = app.descendants(matching: .any)["export preview"].firstMatch
+        there(page, "the preview")
+        XCTAssertEqual(page.frame.width / page.frame.height, 9.0 / 16, accuracy: 0.01)
+        shot("Export for a story")
+        app.buttons["Next"].tap()
+        there(page, "the second preview")
+        shot("Export, the second photo")
+        app.buttons["Previous"].tap()
+        there(page, "the first preview again")
+        app.buttons["Fill"].tap()
+        page.swipeLeft()
+        shot("Export filling")
+        app.buttons["Turned"].tap()
+        shot("Export turned")
+        app.buttons["Whole"].tap()
+        app.buttons["Blurred photo"].tap()
+        app.sliders["Border"].adjust(toNormalizedSliderPosition: 0.3)
+        shot("Export blurred with a border")
+        app.buttons["Square"].tap()
+        app.buttons["White"].tap()
+        XCTAssertEqual(page.frame.width / page.frame.height, 1, accuracy: 0.01)
+        shot("Export square and white")
+        app.buttons["SHARE…"].firstMatch.tap()
+        there(app.otherElements["ActivityListView"].firstMatch, "the share sheet", 60)
+        shot("Export shared")
+    }
+
+    func testAuto() {
+        there(photo, "photos", 60)
+        app.buttons["Select"].tap()
+        for p in photos.prefix(3) { p.tap() }
+        app.buttons["Edits"].firstMatch.tap()
+        shot("Edits menu")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Match to'")).firstMatch.tap()
+        there(app.descendants(matching: .any)["match to"].firstMatch, "the photos to match to")
+        shot("Match to which")
+        app.buttons.matching(identifier: "match to").firstMatch.tap()
+        there(text(starting: "Matched 2 photos"), "how matching went")
+        shot("Matched")
+        app.buttons["Undo"].tap()
+        there(text(starting: "2 photos"), "how undo went")
+        app.buttons["Close"].firstMatch.tap()
+        photo.tap()
+        app.buttons["Edit"].tap()
+        there(app.staticTexts["EXPOSURE"], "the editor")
+        shot("Editor")
+        app.buttons["Auto"].firstMatch.tap()
+        there(app.staticTexts["AUTO STRENGTH"], "Auto's strength")
+        XCTAssertTrue(app.staticTexts["100%"].exists, "not at full strength")
+        shot("Auto")
+        app.buttons["More"].firstMatch.tap()
+        shot("Editor menu")
+    }
+
     func testAlbums() {
         there(photo, "photos", 60)
         tab("Albums")

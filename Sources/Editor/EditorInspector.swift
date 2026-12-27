@@ -7,7 +7,7 @@ extension EditCategory {
         func s(_ keys: [String]) -> [EditTool] { keys.map { EditTool.slider($0) } }
         switch self {
         case .light:
-            return [("", [.auto, .autoLight]),
+            return [("", [.auto]),
                     ("Tone", s(["exposure", "brightness", "highlights", "shadows", "whites", "blacks", "contrast"])),
                     ("Tone curve", [.curve])]
         case .color:
@@ -37,12 +37,13 @@ extension EditorModel {
         case .hsl: return !recipe.isDefault("hsl")
         case .mixer: return !recipe.isDefault("bw_mixer")
         case .splitColors: return recipe.num("split_shadow_sat") > 0 || recipe.num("split_highlight_sat") > 0
-        case .auto, .autoLight: return false
+        case .auto: return (autoStrength ?? 0) > 0.01
         }
     }
 
     func magnitude(_ t: EditTool) -> Double {
         if case .slider(let k) = t, let s = SliderSpec.all[k] { return s.magnitude(recipe.num(k)) }
+        if t == .auto { return min(1, autoStrength ?? 0) }
         return isActive(t) ? 1 : 0
     }
 
@@ -222,25 +223,8 @@ struct EditorInspector: View {
         case .mixer: MixerPanel(m: m)
         case .splitColors: SplitPanel(m: m)
         case .auto:
-            HStack(spacing: 10) {
-                autoButton("Auto", icon: "wand.and.stars") { await m.auto(toneOnly: false) }
-                autoButton("Auto light", icon: "wand.and.rays") { await m.auto(toneOnly: true) }
-            }
-            .padding(.horizontal, 16).padding(.top, 6)
-        case .autoLight:
-            EmptyView()
+            AutoPanel(m: m)
         }
-    }
-
-    private func autoButton(_ title: String, icon: String, _ run: @escaping () async -> Void) -> some View {
-        Button { Task { await run() } } label: {
-            Label(title, systemImage: icon)
-                .font(.custom("Helvetica Neue", size: 12).weight(.bold))
-                .frame(maxWidth: .infinity).padding(.vertical, 10)
-                .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .foregroundStyle(.white)
-        }
-        .buttonStyle(Pressable())
     }
 
     private var presetsRow: some View {

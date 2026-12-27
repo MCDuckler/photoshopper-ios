@@ -50,7 +50,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dance.duckduck.p3k
-        MARKETING_VERSION: "0.12.1"
+        MARKETING_VERSION: "0.13.0"
         CURRENT_PROJECT_VERSION: "1"
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -76,6 +76,10 @@ targets:
       - path: Sources/Library/LibraryStore.swift
       - path: Sources/Library/GridLayout.swift
       - path: Sources/Library/CardStack.swift
+      - path: Sources/Editor/Recipe.swift
+      - path: Sources/Editor/AutoRun.swift
+      - path: Sources/Export/Frame.swift
+      - path: Sources/Export/FrameDrawing.swift
     settings:
       base:
         GENERATE_INFOPLIST_FILE: "YES"

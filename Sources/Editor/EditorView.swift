@@ -12,8 +12,6 @@ private enum EditorSheet: String, Identifiable {
     var id: String { rawValue }
 }
 
-struct ShareFile: Identifiable { let url: URL; var id: String { url.path } }
-
 /// Full-screen editor, dark like Photos'. Photo on top; under it the panel for the
 /// chosen tool, the tool strip and the five categories. Hold the photo to see the
 /// original, pinch to zoom, swipe sideways for the next photo.
@@ -30,8 +28,7 @@ struct EditorView: View {
     @State private var namingPreset = false
     @State private var presetName = ""
     @State private var confirmRevert = false
-    @State private var share: ShareFile?
-    @State private var exporting = false
+    @State private var export: ExportTarget?
     @Environment(\.horizontalSizeClass) private var hSize
     private var wide: Bool { hSize == .regular }
 
@@ -77,9 +74,9 @@ struct EditorView: View {
             zoomBase = 1; pan = .zero; panBase = .zero
             if original { original = false }
         }
-        .onDisappear { Task { await m.flushSave() } }
+        .onDisappear { m.learn(); Task { await m.flushSave() } }
         .sheet(item: $sheet) { s in sheetView(s) }
-        .sheet(item: $share) { f in ShareSheet(items: [f.url]).ignoresSafeArea() }
+        .fullScreenCover(item: $export) { t in ExportScreen(api: m.api, photos: t.photos) { m.toast = $0 } }
         .alert("Save as preset", isPresented: $namingPreset) {
             TextField("Name", text: $presetName)
             Button("Cancel", role: .cancel) {}
@@ -160,9 +157,8 @@ struct EditorView: View {
                 Button { sheet = .albums } label: { Label("Add to Album…", systemImage: "rectangle.stack.badge.plus") }
                 Button { Task { await syncToPhone() } } label: { Label("Sync to Phone", systemImage: "iphone.and.arrow.forward") }
             }
-            Section("Export") {
-                Button { Task { await shareExport(web: false) } } label: { Label("Share…", systemImage: "square.and.arrow.up") }
-                Button { Task { await shareExport(web: true) } } label: { Label("Share Web Size…", systemImage: "square.and.arrow.up.on.square") }
+            Section {
+                Button { exportNow() } label: { Label("Export for Story, Post…", systemImage: "square.and.arrow.up") }
                 Button { Task { await m.saveToPhotos(web: false) } } label: { Label("Save to Photos", systemImage: "square.and.arrow.down") }
             }
             Section {
@@ -355,17 +351,7 @@ struct EditorView: View {
             case .hsl: HSLPanel(m: m)
             case .mixer: MixerPanel(m: m)
             case .splitColors: SplitPanel(m: m)
-            case .auto, .autoLight:
-                VStack(spacing: 10) {
-                    Theme.meta(m.tool == .auto ? "Exposure for the finished picture, and white balance for a clear colour cast." : "Exposure for the finished picture; colours stay.")
-                    Button { Task { await m.auto(toneOnly: m.tool == .autoLight) } } label: {
-                        Text("APPLY AGAIN").font(.custom("Helvetica Neue", size: 11).weight(.bold)).tracking(1.2)
-                            .padding(.horizontal, 14).padding(.vertical, 8)
-                            .background(Color.white.opacity(0.1), in: Capsule()).foregroundStyle(.white)
-                    }
-                    .buttonStyle(Pressable())
-                }
-                .padding(.vertical, 14)
+            case .auto: AutoPanel(m: m)
             }
         }
     }
@@ -378,8 +364,11 @@ struct EditorView: View {
                         ToolButton(tool: t, selected: m.tool == t, magnitude: m.magnitude(t), active: m.isActive(t)) {
                             Haptics.tick()
                             switch t {
-                            case .auto: m.tool = t; Task { await m.auto(toneOnly: false) }
-                            case .autoLight: m.tool = t; Task { await m.auto(toneOnly: true) }
+                            case .auto:
+                                // the first tap runs it; back at it, the dial is what's wanted
+                                let again = m.tool == t || m.autoRun == nil
+                                m.tool = t
+                                if again { Task { await m.auto(.all) } }
                             default: withAnimation(.easeOut(duration: 0.15)) { m.tool = t }
                             }
                             withAnimation { proxy.scrollTo(t, anchor: .center) }
@@ -435,18 +424,11 @@ struct EditorView: View {
         }
     }
 
-    private func shareExport(web: Bool) async {
-        guard !exporting else { return }
-        exporting = true
-        defer { exporting = false }
-        await m.flushSave()
-        guard let result = await m.export(web: web) else { return }
-        let (data, name) = result
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
-        do {
-            try data.write(to: url, options: .atomic)
-            share = ShareFile(url: url)
-        } catch { m.toast = error.localizedDescription }
+    /// With the edit as it is now, saved or not.
+    private func exportNow() {
+        let api = m.api, id = m.item.id, recipe = m.recipe.json
+        Task { await m.flushSave() }
+        export = ExportTarget(photos: [ExportPhoto(id: id, recipe: recipe) { try? await api.previewEdit(id, recipe: recipe, longEdge: 1600) }])
     }
 
     private func syncToPhone() async {

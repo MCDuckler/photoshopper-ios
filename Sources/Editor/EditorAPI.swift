@@ -26,6 +26,16 @@ struct Preset: Decodable, Identifiable, Hashable {
     let linked_count: Int?
 }
 
+struct AutoJob: Decodable {
+    struct One: Decodable { let id: String; let recipe: JSONValue? }
+    let id: String
+    let state: String
+    let done: Int?
+    let errored: Int?
+    let error: String?
+    let items: [One]?
+}
+
 struct Histogram: Decodable, Equatable {
     let bins: Int
     let r: [Double]
@@ -77,11 +87,42 @@ extension API {
         _ = try? await send(request("/api/photos/\(id)/prepare", method: "POST", body: Data("{}".utf8)))
     }
 
-    /// What Auto sets on the photo as it is edited now: `/auto`, or `/auto_tone` without white balance.
-    func auto(_ id: String, recipe: JSONValue, toneOnly: Bool) async throws -> [String: JSONValue] {
-        let (d, _) = try await send(request("/api/photos/\(id)/\(toneOnly ? "auto_tone" : "auto")?recipe=\(urlSafe(recipe))", timeout: 40))
-        struct R: Decodable { let suggestion: [String: JSONValue]? }
-        return try JSONDecoder().decode(R.self, from: d).suggestion ?? [:]
+    /// What Auto sets on the photo as it is edited now. Without `tones` only the exposure is
+    /// worked out, to suit the other sliders as they are.
+    func auto(_ id: String, recipe: JSONValue, lightOnly: Bool, tones: Bool) async throws -> AutoSays {
+        let (d, _) = try await send(request("/api/photos/\(id)/\(lightOnly ? "auto_tone" : "auto")?tones=\(tones)", method: "POST", body: recipe.data, timeout: 40))
+        struct R: Decodable { let suggestion: [String: JSONValue]?; let lean: Double? }
+        let r = try JSONDecoder().decode(R.self, from: d)
+        return AutoSays(values: (r.suggestion ?? [:]).compactMapValues(\.double), lean: r.lean ?? 0)
+    }
+
+    func autoTaste() async throws -> AutoTaste {
+        try JSONDecoder().decode(AutoTaste.self, from: await send(request("/api/auto/taste")).0)
+    }
+
+    /// The photo was left `by` stops from Auto's rule.
+    func autoLearn(film: Bool, by: Double) async throws -> AutoTaste {
+        let b: JSONValue = ["film": .bool(film), "by": .number(by)]
+        return try JSONDecoder().decode(AutoTaste.self, from: await send(request("/api/auto/taste", method: "POST", body: b.data)).0)
+    }
+
+    func autoForget() async throws -> AutoTaste {
+        try JSONDecoder().decode(AutoTaste.self, from: await send(request("/api/auto/taste", method: "DELETE")).0)
+    }
+
+    /// Auto on many photos, those of a series together, or their look and light like `like`'s.
+    /// A job: it works the recipes out and saves nothing.
+    func autoMany(_ ids: [String], lightOnly: Bool, like: String?) async throws -> AutoJob {
+        let b: JSONValue = ["photo_ids": .array(ids.map { .string($0) }), "light_only": .bool(lightOnly), "match": like.map { .string($0) } ?? .null]
+        return try JSONDecoder().decode(AutoJob.self, from: await send(request("/api/auto", method: "POST", body: b.data, timeout: 40)).0)
+    }
+
+    func autoJob(_ id: String) async throws -> AutoJob {
+        try JSONDecoder().decode(AutoJob.self, from: await send(request("/api/auto/\(id)")).0)
+    }
+
+    func autoCancel(_ id: String) async {
+        _ = try? await send(request("/api/auto/\(id)/cancel", method: "POST", body: Data("{}".utf8)))
     }
 
     private func urlSafe(_ recipe: JSONValue) -> String {
@@ -149,11 +190,16 @@ extension API {
 
     /// Full render of `recipe` (web = 2048 px). Returns the JPEG and the server's file name.
     func render(_ id: String, recipe: JSONValue, web: Bool) async throws -> (Data, String) {
+        try await render(id, recipe: recipe, longEdge: web ? 2048 : nil, quality: 92)
+    }
+
+    /// The same at any size; without one, as the recipe says.
+    func render(_ id: String, recipe: JSONValue, longEdge: Int?, quality: Int) async throws -> (Data, String) {
         var r = recipe
-        if web {
+        if let longEdge {
             var ex = r["export"]?.object ?? [:]
-            ex["long_edge"] = 2048
-            ex["quality"] = 92
+            ex["long_edge"] = .number(Double(longEdge))
+            ex["quality"] = .number(Double(quality))
             r["export"] = .object(ex)
         }
         let (d, http) = try await send(request("/api/photos/\(id)/render", method: "POST", body: r.data, timeout: 300))
