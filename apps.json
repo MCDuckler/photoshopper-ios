@@ -15,11 +15,21 @@
       "iconURL": "https://mcduckler.github.io/photoshopper-ios/icon.png",
       "tintColor": "#E4002B",
       "category": "photo-video",
-      "version": "0.12.0",
-      "versionDate": "2026-12-27T18:07:20Z",
-      "downloadURL": "https://github.com/MCDuckler/photoshopper-ios/releases/download/ios-0.12.0-202612271801/dance.duckduck.p3k.ipa",
-      "size": 3367399,
+      "version": "0.12.1",
+      "versionDate": "2026-12-27T20:46:28Z",
+      "downloadURL": "https://github.com/MCDuckler/photoshopper-ios/releases/download/ios-0.12.1-202612272033/dance.duckduck.p3k.ipa",
+      "size": 3373164,
       "versions": [
+        {
+          "version": "0.12.1",
+          "buildVersion": "202612272033",
+          "date": "2026-12-27T20:46:28Z",
+          "localizedDescription": "Build 202612272033",
+          "downloadURL": "https://github.com/MCDuckler/photoshopper-ios/releases/download/ios-0.12.1-202612272033/dance.duckduck.p3k.ipa",
+          "size": 3373164,
+          "sha256": "b8649df760982c1b9397420f4f55a93fa9ee4b137a370e518226619fc79e0437",
+          "minOSVersion": "17.0"
+        },
         {
           "version": "0.12.0",
           "buildVersion": "202612271801",
@@ -108,16 +118,6 @@
           "downloadURL": "https://github.com/MCDuckler/photoshopper-ios/releases/download/ios-0.8.0-202612161705/Photoshopper3000.ipa",
           "size": 2286781,
           "sha256": "016691d5dc6b41b482b933697095645a6f337089711a6bd04e2cbb850ac4d6e4",
-          "minOSVersion": "17.0"
-        },
-        {
-          "version": "0.7.0",
-          "buildVersion": "202610061155",
-          "date": "2026-10-06T11:57:32Z",
-          "localizedDescription": "Build 202610061155",
-          "downloadURL": "https://github.com/MCDuckler/photoshopper-ios/releases/download/ios-0.7.0-202610061155/Photoshopper3000.ipa",
-          "size": 1405504,
-          "sha256": "457b8435012510ff3098927a233bd11cb375ee8639bd25e4b234eb816e09647b",
           "minOSVersion": "17.0"
         }
       ],
