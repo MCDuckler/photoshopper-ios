@@ -1,8 +1,8 @@
 {
-  "version": "0.12.1",
-  "build": "202612272033",
-  "bytes": 3373164,
-  "built": "2026-12-27T20:46:30Z",
-  "url": "https://github.com/MCDuckler/photoshopper-ios/releases/download/ios-0.12.1-202612272033/dance.duckduck.p3k.ipa",
-  "notes": "Years and Months open at the right date, now checked in another year"
+  "version": "0.13.0",
+  "build": "202612272332",
+  "bytes": 3578220,
+  "built": "2026-12-27T23:41:47Z",
+  "url": "https://github.com/MCDuckler/photoshopper-ios/releases/download/ios-0.13.0-202612272332/dance.duckduck.p3k.ipa",
+  "notes": "Export for stories and posts with borders, Auto strength, Auto on a selection"
 }
