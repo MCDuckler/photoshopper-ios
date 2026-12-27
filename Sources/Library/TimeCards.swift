@@ -42,25 +42,61 @@ struct TimeCards: View {
     let below: CGFloat
     let open: (Period) -> Void
 
+    /// The card on top; only those around it are drawn. Nil until the first jump.
+    @State private var top: Int?
+    /// Standing at `at`: from here on, scrolling moves it.
+    @State private var landed = false
+
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 6) {
-                ForEach(Array(periods.enumerated()), id: \.element.id) { i, p in
-                    VStack(alignment: .leading, spacing: 0) {
-                        if level == .months, i == 0 || year(periods[i - 1]) != year(p) { heading(p) }
-                        card(p)
+        let stack = CardStack(keys: periods.map(\.key), card: level == .years ? 200 : 158, headings: level == .months)
+        let near = top ?? periods.firstIndex { $0.key == at } ?? 0
+        ScrollViewReader { reader in
+            ScrollView {
+                // not lazy: a lazy stack guesses its heights, and a jump to a date misses
+                VStack(alignment: .leading, spacing: CardStack.gap) {
+                    ForEach(Array(periods.enumerated()), id: \.element.id) { i, p in
+                        VStack(alignment: .leading, spacing: 0) {
+                            if abs(i - near) < 10 {
+                                if stack.headed[i] { heading(p) }
+                                card(p)
+                            }
+                        }
+                        // as wide as the screen: jumping to a narrower card also scrolls sideways
+                        .padding(.horizontal, 12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(height: stack.height(i), alignment: .top)
+                        .id(p.key)
                     }
-                    // as wide as the screen: jumping to a narrower card also scrolls sideways
-                    .padding(.horizontal, 12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .id(p.key)
                 }
+                .background {
+                    GeometryReader { g in
+                        let y = -g.frame(in: .named("cards")).minY
+                        Color.clear.onChange(of: y) { _, y in moved(to: y, stack) }
+                    }
+                }
+                .padding(.bottom, below)
             }
-            .scrollTargetLayout()
-            .padding(.bottom, below)
+            .coordinateSpace(.named("cards"))
+            .task {
+                if let at {
+                    reader.scrollTo(at, anchor: .top)
+                    // again once everything has its place
+                    try? await Task.sleep(nanoseconds: 60_000_000)
+                    if !Task.isCancelled { reader.scrollTo(at, anchor: .top) }
+                    try? await Task.sleep(nanoseconds: 200_000_000)
+                }
+                landed = true
+            }
         }
-        .scrollPosition(id: $at, anchor: .top)
         .background(Color(uiColor: .systemBackground))
+    }
+
+    private func moved(to y: CGFloat, _ stack: CardStack) {
+        guard !periods.isEmpty else { return }
+        let i = stack.index(at: y)
+        if i != top { top = i }
+        // the end of the list may keep the date asked for from reaching the top: it still counts
+        if landed, periods.indices.contains(i), at != periods[i].key { at = periods[i].key }
     }
 
     private func year(_ p: Period) -> String { String(p.key.prefix(Period.year)) }
@@ -71,7 +107,7 @@ struct TimeCards: View {
             Theme.label(year(p).isEmpty ? "Undated" : year(p))
             Theme.meta(n.formatted())
         }
-        .frame(height: 36)
+        .frame(height: CardStack.heading)
     }
 
     private func card(_ p: Period) -> some View {

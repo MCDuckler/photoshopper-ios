@@ -9,7 +9,7 @@ final class ScreensTests: XCTestCase {
     override func setUp() {
         continueAfterFailure = true
         app = XCUIApplication()
-        app.launchArguments = ["-serverURL", "http://127.0.0.1:8199", "-reviewEffects", "NO"]
+        app.launchArguments = ["-serverURL", "http://127.0.0.1:8199", "-reviewEffects", "NO", "-slowHands", "YES"]
         // Photos or the local network may be asked for
         addUIInterruptionMonitor(withDescription: "permission") { a in
             for t in ["Allow Full Access", "Allow", "OK"] where a.buttons[t].exists { a.buttons[t].tap(); return true }
@@ -40,6 +40,21 @@ final class ScreensTests: XCTestCase {
         app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH[c] %@", s)).firstMatch
     }
 
+    /// The nth card in sight in Years or Months, from the top.
+    private func card(_ n: Int) -> XCUIElement {
+        let all = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'period '")).allElementsBoundByIndex
+        let seen = all.filter { $0.frame.midY > 80 && $0.frame.midY < app.frame.height - 130 }.sorted { $0.frame.minY < $1.frame.minY }
+        guard seen.indices.contains(n) else { XCTFail("no card \(n) in sight"); return all.first ?? app.buttons.firstMatch }
+        return seen[n]
+    }
+
+    /// The card on top is of `year`, and hasn't been pushed off to the left.
+    private func stands(at year: String) {
+        let c = card(0)
+        XCTAssertTrue(c.identifier.hasPrefix("period \(year)"), "\(c.identifier) on top, not \(year)")
+        XCTAssertEqual(c.frame.minX, 12, accuracy: 1, "the cards slid sideways")
+    }
+
     func testLibrary() {
         there(photo, "photos", 60)
         there(app.staticTexts.matching(NSPredicate(format: "label ENDSWITH 'RAW photos'")).firstMatch, "the count", 60)
@@ -54,24 +69,29 @@ final class ScreensTests: XCTestCase {
             let from = corner.withOffset(CGVector(dx: f.maxX - 10, dy: f.minY + 34)), to = corner.withOffset(CGVector(dx: f.maxX - 10, dy: f.midY))
             // headings of other years carry the year; the handle fades, so a drag can miss it
             let other = app.descendants(matching: .any).matching(NSPredicate(format: "label MATCHES[c] '.*day, .* 20[0-9][0-9].*'")).firstMatch
-            for _ in 0..<4 where !other.exists {
+            for _ in 0..<3 where !other.exists {
                 app.swipeUp()
                 from.press(forDuration: 0.1, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.5)
             }
             XCTAssertTrue(other.exists, "the scrubber didn't reach another year")
             shot("Library scrubbed")
+            let year = String(other.label.split(separator: " ").first { $0.count == 4 && Int($0) != nil } ?? "?")
+            app.buttons["Months"].tap()
+            shot("Months at the same date")
+            stands(at: year)
+            app.buttons["All"].tap()
+            Thread.sleep(forTimeInterval: 1)
+            XCTAssertTrue(other.exists && other.label.contains(year), "back from Months, the photos stand elsewhere")
+            app.buttons["Months"].tap()
+            Thread.sleep(forTimeInterval: 1)
+            app.buttons["Years"].tap()
+            shot("Years")
+            stands(at: year)
+            card(0).tap()
+            shot("Months of a year")
+            stands(at: year)
         } else { XCTFail("no scrubber") }
-        app.buttons["Months"].tap()
-        shot("Months at the same date")
-        app.buttons["Years"].tap()
-        shot("Years")
-        let year = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'period '")).firstMatch
-        there(year, "a year")
-        // jumping to a date once pushed the cards off to the left
-        XCTAssertEqual(year.frame.minX, 12, accuracy: 1, "the cards slid sideways")
-        year.tap()
-        shot("Months of a year")
-        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'period '")).element(boundBy: 1).tap()
+        card(1).tap()
         there(photo, "photos of the month")
         shot("Photos of a month")
         tab("Library")

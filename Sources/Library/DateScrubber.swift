@@ -18,6 +18,8 @@ final class DateScrubber: UIView {
     private var title = ""
 
     static let size = CGSize(width: 26, height: 52)
+    /// The walkthrough is slower than a finger and asks for longer.
+    private static let stay: UInt64 = UserDefaults.standard.bool(forKey: "slowHands") ? 15_000_000_000 : 1_600_000_000
     private static let red = UIColor(red: 0xE4 / 255, green: 0, blue: 0x2B / 255, alpha: 1)
 
     override init(frame: CGRect) {
@@ -91,7 +93,7 @@ final class DateScrubber: UIView {
         hiding?.cancel()
         guard !dragging else { return }
         hiding = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 1_600_000_000)
+            try? await Task.sleep(nanoseconds: Self.stay)
             guard !Task.isCancelled else { return }
             UIView.animate(withDuration: 0.3) { self?.alpha = 0 }
         }
