@@ -52,8 +52,13 @@ final class ScreensTests: XCTestCase {
         if let f = try? app.descendants(matching: .any)["scrubber"].firstMatch.snapshot().frame {
             let corner = app.coordinate(withNormalizedOffset: .zero)
             let from = corner.withOffset(CGVector(dx: f.maxX - 10, dy: f.minY + 34)), to = corner.withOffset(CGVector(dx: f.maxX - 10, dy: f.midY))
-            app.swipeUp()
-            from.press(forDuration: 0.1, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.5)
+            // headings of other years carry the year; the handle fades, so a drag can miss it
+            let other = app.descendants(matching: .any).matching(NSPredicate(format: "label MATCHES[c] '.*day, .* 20[0-9][0-9].*'")).firstMatch
+            for _ in 0..<4 where !other.exists {
+                app.swipeUp()
+                from.press(forDuration: 0.1, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.5)
+            }
+            XCTAssertTrue(other.exists, "the scrubber didn't reach another year")
             shot("Library scrubbed")
         } else { XCTFail("no scrubber") }
         app.buttons["Months"].tap()
@@ -150,10 +155,8 @@ final class ScreensTests: XCTestCase {
     }
 
     func testDark() {
-        // a running app doesn't always follow
-        app.terminate()
-        XCUIDevice.shared.appearance = .dark
-        app.launch()
+        // the workflow has turned the simulator dark for this one
+        XCTAssertEqual(XCUIDevice.shared.appearance, .dark, "not dark")
         there(photo, "photos", 60)
         shot("Library dark")
         app.buttons["Months"].tap()
@@ -162,7 +165,6 @@ final class ScreensTests: XCTestCase {
         shot("Albums dark")
         tab("To Sort")
         shot("To Sort dark")
-        XCUIDevice.shared.appearance = .light
     }
 
     func testSideways() {

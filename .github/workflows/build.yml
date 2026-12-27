@@ -86,8 +86,16 @@ jobs:
           udid="$(xcrun simctl create p3k com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation "$runtime")"
           code=0
           xcodebuild test -project Photoshopper3000.xcodeproj -scheme P3KScreens -destination "id=$udid" -derivedDataPath build-screens \
+            -skip-testing:P3KScreens/ScreensTests/testDark \
             -resultBundlePath screens.xcresult CURRENT_PROJECT_VERSION="${{ steps.v.outputs.build }}" CODE_SIGNING_ALLOWED=NO > screens.log 2>&1 || code=1
+          xcrun simctl boot "$udid" 2> /dev/null || true
+          xcrun simctl bootstatus "$udid"
+          xcrun simctl ui "$udid" appearance dark
+          xcodebuild test -project Photoshopper3000.xcodeproj -scheme P3KScreens -destination "id=$udid" -derivedDataPath build-screens \
+            -only-testing:P3KScreens/ScreensTests/testDark \
+            -resultBundlePath dark.xcresult CURRENT_PROJECT_VERSION="${{ steps.v.outputs.build }}" CODE_SIGNING_ALLOWED=NO >> screens.log 2>&1 || code=1
           xcrun xcresulttool export attachments --path screens.xcresult --output-path screens || true
+          xcrun xcresulttool export attachments --path dark.xcresult --output-path dark || true
           [ $code = 0 ] || { grep -E "error:|failed|\*\* TEST" screens.log | head -40; echo "::error::walking through the app failed"; exit 1; }
 
       - uses: actions/upload-artifact@v4
@@ -96,6 +104,7 @@ jobs:
           name: screens
           path: |
             screens
+            dark
             screens.log
             server.log
 
