@@ -77,17 +77,20 @@ extension API {
         _ = try? await send(request("/api/photos/\(id)/prepare", method: "POST", body: Data("{}".utf8)))
     }
 
-    /// `/auto` (everything) or `/auto_tone` (exposure + brightness).
-    func auto(_ id: String, toneOnly: Bool) async throws -> [String: JSONValue] {
-        let (d, _) = try await send(request("/api/photos/\(id)/\(toneOnly ? "auto_tone" : "auto")", timeout: 40))
+    /// What Auto sets on the photo as it is edited now: `/auto`, or `/auto_tone` without white balance.
+    func auto(_ id: String, recipe: JSONValue, toneOnly: Bool) async throws -> [String: JSONValue] {
+        let (d, _) = try await send(request("/api/photos/\(id)/\(toneOnly ? "auto_tone" : "auto")?recipe=\(urlSafe(recipe))", timeout: 40))
         struct R: Decodable { let suggestion: [String: JSONValue]? }
         return try JSONDecoder().decode(R.self, from: d).suggestion ?? [:]
     }
 
-    func histogram(_ id: String, recipe: JSONValue) async throws -> Histogram {
-        let b64 = recipe.data.base64EncodedString()
+    private func urlSafe(_ recipe: JSONValue) -> String {
+        recipe.data.base64EncodedString()
             .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
-        let (d, _) = try await send(request("/api/photos/\(id)/histogram?bins=64&recipe=\(b64)", timeout: 30))
+    }
+
+    func histogram(_ id: String, recipe: JSONValue) async throws -> Histogram {
+        let (d, _) = try await send(request("/api/photos/\(id)/histogram?bins=64&recipe=\(urlSafe(recipe))", timeout: 30))
         return try JSONDecoder().decode(Histogram.self, from: d)
     }
 

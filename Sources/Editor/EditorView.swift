@@ -357,7 +357,7 @@ struct EditorView: View {
             case .splitColors: SplitPanel(m: m)
             case .auto, .autoLight:
                 VStack(spacing: 10) {
-                    Theme.meta(m.tool == .auto ? "Exposure, contrast, white balance and levels from the photo." : "Exposure and brightness only.")
+                    Theme.meta(m.tool == .auto ? "Exposure for the finished picture, and white balance for a clear colour cast." : "Exposure for the finished picture; colours stay.")
                     Button { Task { await m.auto(toneOnly: m.tool == .autoLight) } } label: {
                         Text("APPLY AGAIN").font(.custom("Helvetica Neue", size: 11).weight(.bold)).tracking(1.2)
                             .padding(.horizontal, 14).padding(.vertical, 8)

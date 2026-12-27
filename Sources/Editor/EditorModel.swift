@@ -473,9 +473,9 @@ final class EditorModel: ObservableObject {
 
     func auto(toneOnly: Bool) async {
         do {
-            let s = try await api.auto(item.id, toneOnly: toneOnly)
+            let s = try await api.auto(item.id, recipe: recipe.json, toneOnly: toneOnly)
             guard !s.isEmpty else { toast = "Nothing to suggest"; return }
-            for (k, v) in s where toneOnly ? (k == "exposure" || k == "brightness") : true { recipe.raw[k] = v }
+            for (k, v) in s { recipe.raw[k] = v }
             commit()
             if toneOnly {
                 toast = String(format: "Auto light · exposure %+.2f · brightness %+.2f", recipe.num("exposure"), recipe.num("brightness"))
