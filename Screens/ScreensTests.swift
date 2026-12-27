@@ -75,7 +75,8 @@ final class ScreensTests: XCTestCase {
             }
             XCTAssertTrue(other.exists, "the scrubber didn't reach another year")
             shot("Library scrubbed")
-            let year = String(other.label.split(separator: " ").first { $0.count == 4 && Int($0) != nil } ?? "?")
+            let label = other.label
+            let year = label.range(of: "20[0-9][0-9]", options: .regularExpression).map { String(label[$0]) } ?? "? in \(label)"
             app.buttons["Months"].tap()
             shot("Months at the same date")
             stands(at: year)

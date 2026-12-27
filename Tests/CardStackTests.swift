@@ -1,5 +1,4 @@
 import XCTest
-@testable import Photoshopper3000
 
 final class CardStackTests: XCTestCase {
     private let months = ["2026:12", "2026:10", "2026:09", "2025:07", "2025:01", "2024:03"]

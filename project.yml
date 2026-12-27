@@ -75,6 +75,7 @@ targets:
       - path: Sources/Library/LibraryDB.swift
       - path: Sources/Library/LibraryStore.swift
       - path: Sources/Library/GridLayout.swift
+      - path: Sources/Library/CardStack.swift
     settings:
       base:
         GENERATE_INFOPLIST_FILE: "YES"
