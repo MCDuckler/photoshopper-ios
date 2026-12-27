@@ -62,6 +62,8 @@ final class ScreensTests: XCTestCase {
         shot("Years")
         let year = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'period '")).firstMatch
         there(year, "a year")
+        // jumping to a date once pushed the cards off to the left
+        XCTAssertEqual(year.frame.minX, 12, accuracy: 1, "the cards slid sideways")
         year.tap()
         shot("Months of a year")
         app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'period '")).element(boundBy: 1).tap()
@@ -148,7 +150,10 @@ final class ScreensTests: XCTestCase {
     }
 
     func testDark() {
+        // a running app doesn't always follow
+        app.terminate()
         XCUIDevice.shared.appearance = .dark
+        app.launch()
         there(photo, "photos", 60)
         shot("Library dark")
         app.buttons["Months"].tap()

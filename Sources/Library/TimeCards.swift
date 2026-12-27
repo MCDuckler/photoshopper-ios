@@ -50,11 +50,13 @@ struct TimeCards: View {
                         if level == .months, i == 0 || year(periods[i - 1]) != year(p) { heading(p) }
                         card(p)
                     }
+                    // as wide as the screen: jumping to a narrower card also scrolls sideways
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .id(p.key)
                 }
             }
             .scrollTargetLayout()
-            .padding(.horizontal, 12)
             .padding(.bottom, below)
         }
         .scrollPosition(id: $at, anchor: .top)

@@ -155,7 +155,10 @@ class Handler(BaseHTTPRequestHandler):
         self.reply({"detail": "not made up: " + path}, code=404)
 
     def do_POST(self):
-        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if urlparse(self.path).path == "/api/ops":
+            ops = json.loads(body)["ops"]
+            return self.reply({"results": [{"client_op_id": o["client_op_id"], "applied": True} for o in ops], "head": 1})
         self.reply({"ok": True})
 
     do_PATCH = do_PUT = do_DELETE = do_POST
