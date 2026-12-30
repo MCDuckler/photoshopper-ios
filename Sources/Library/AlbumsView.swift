@@ -1,15 +1,15 @@
 import SwiftUI
 
 /// What the Albums tab lists.
-enum AlbumsPart: Hashable { case albums, boards, folders, galleries }
+enum AlbumsPart: Hashable { case albums, boards, feeds, folders, galleries }
 
 /// Where the Albums and Search tabs can go from their first screen.
 enum PlaceRoute: Hashable { case place(Scope), folder(String) }
 
 /// What the + in the Albums tab asks of the list below it.
-enum AddRequest: Equatable { case album, board, albumBoard, gallery(Album?) }
+enum AddRequest: Equatable { case album, board, albumBoard, feed, gallery(Album?) }
 
-/// The Albums tab: albums, boards, folders and galleries, all searched by one field.
+/// The Albums tab: albums, boards, feeds, folders and galleries, all searched by one field.
 struct AlbumsView: View {
     @EnvironmentObject var app: AppModel
     @ObservedObject private var shelf = LibraryShelf.shared
@@ -23,7 +23,7 @@ struct AlbumsView: View {
                     VStack(spacing: 0) {
                         ScreenHeader(title: "Albums", sub: sub) { plus }
                         SearchField(prompt: prompt, text: $query)
-                        UnderlineTabs(items: [(.albums, "Albums"), (.boards, "Boards"), (.folders, "Folders"), (.galleries, "Galleries")], selection: $app.albumsPart)
+                        UnderlineTabs(items: [(.albums, "Albums"), (.boards, "Boards"), (.feeds, "Feeds"), (.folders, "Folders"), (.galleries, "Galleries")], selection: $app.albumsPart)
                     }
                     .background(.bar)
                 }
@@ -38,6 +38,7 @@ struct AlbumsView: View {
         switch app.albumsPart {
         case .albums: AlbumShelves(query: query, add: $add)
         case .boards: BoardsView(query: query, add: $add)
+        case .feeds: FeedsView(query: query, add: $add)
         case .folders: FolderList(path: "", query: query)
         case .galleries: GalleriesView(query: query, add: $add)
         }
@@ -52,6 +53,7 @@ struct AlbumsView: View {
         switch app.albumsPart {
         case .albums: return "Search albums"
         case .boards: return "Search boards"
+        case .feeds: return "Search feeds"
         case .folders: return "Search folders"
         case .galleries: return "Search galleries"
         }
@@ -65,6 +67,7 @@ struct AlbumsView: View {
                 Button { add = .board } label: { Label("New Board…", systemImage: "plus") }
                 Button { add = .albumBoard } label: { Label("Board of an Album…", systemImage: "rectangle.stack") }
             } label: { Image(systemName: "plus") }.accessibilityLabel("New board")
+        case .feeds: Button { add = .feed } label: { Image(systemName: "plus") }.accessibilityLabel("New feed")
         case .galleries: Button { add = .gallery(nil) } label: { Image(systemName: "plus") }.accessibilityLabel("Publish an album")
         case .folders: EmptyView()
         }

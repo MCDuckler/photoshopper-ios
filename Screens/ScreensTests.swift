@@ -211,6 +211,47 @@ final class ScreensTests: XCTestCase {
         shot("A folder")
     }
 
+    /// The mock-up of an Instagram profile: the grid, a post, its menu, picking, the crop.
+    func testFeed() {
+        there(photo, "photos", 60)
+        tab("Albums")
+        app.buttons["Feeds"].tap()
+        let feed = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Night Diary'")).firstMatch
+        there(feed, "the feed")
+        shot("Feeds")
+        feed.tap()
+        let post = app.descendants(matching: .any).matching(identifier: "post")
+        there(post.firstMatch, "the grid")
+        shot("A feed's grid")
+        // hold the first post and move it to the third place
+        let a = post.element(boundBy: 0), c = post.element(boundBy: 2)
+        a.press(forDuration: 1, thenDragTo: c)
+        shot("A post moved")
+        XCTAssertTrue(app.staticTexts["14 posts · 5 not placed"].exists, "still 14 posts")
+        app.buttons["Place All"].tap()
+        there(app.staticTexts["19 posts"], "all placed", 5)
+        app.swipeUp()
+        shot("The grid scrolled")
+        app.swipeDown()
+        post.element(boundBy: 1).tap()
+        there(app.staticTexts["Posts"], "the posts")
+        shot("A feed's posts")
+        app.buttons["Change this post"].firstMatch.tap()
+        shot("A post's menu")
+        app.buttons["Crop…"].tap()
+        there(app.navigationBars["Crop"], "the crop sheet")
+        app.buttons["1:1"].tap()
+        shot("A post's crop")
+        app.buttons["Done"].tap()
+        app.buttons["Back to the grid"].tap()
+        app.buttons["Feed"].tap()
+        app.buttons["Select Posts"].tap()
+        post.element(boundBy: 0).tap()
+        post.element(boundBy: 1).tap()
+        there(app.buttons.matching(NSPredicate(format: "label CONTAINS '2 picked'")).firstMatch, "two picked", 5)
+        shot("Picking posts")
+    }
+
     func testSortingAndSearch() {
         there(photo, "photos", 60)
         tab("To Sort")

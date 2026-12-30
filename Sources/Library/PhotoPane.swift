@@ -31,6 +31,7 @@ struct PhotoPane: View {
     @State private var adjustingDates: [String]?
     @State private var denoising: [String]?
     @State private var boardPick: BoardPick?
+    @State private var feedPick: BoardPick?
     @State private var export: ExportTarget?
     @State private var matching: BoardPick?
     @ObservedObject private var films = FilmCatalog.shared
@@ -98,6 +99,9 @@ struct PhotoPane: View {
             .sheet(item: $boardPick) { b in
                 BoardPicker(photoIDs: b.photos) { msg in flash(msg); lib.endSelection() }.environmentObject(app)
             }
+            .sheet(item: $feedPick) { b in
+                FeedPicker(photoIDs: b.photos) { msg in flash(msg); lib.endSelection() }.environmentObject(app)
+            }
             .sheet(isPresented: $showAlbumPicker) {
                 AlbumPicker(photoIDs: ordered(lib.selected)) { msg in flash(msg); lib.endSelection() }
                     .environmentObject(app)
@@ -149,6 +153,7 @@ struct PhotoPane: View {
                 Menu {
                     Button { showAlbumPicker = true } label: { Label("Add to Album…", systemImage: "rectangle.stack.badge.plus") }
                     Button { boardPick = BoardPick(photos: ordered(lib.selected)) } label: { Label("Add to Board…", systemImage: "square.on.square.dashed") }
+                    Button { feedPick = BoardPick(photos: ordered(lib.selected)) } label: { Label("Add to Instagram Feed…", systemImage: "square.grid.3x3") }
                     if case .album(let aid, let aname) = lib.scope {
                         Button(role: .destructive) { removeFromAlbum(aid, aname) } label: { Label("Remove from \(aname)", systemImage: "minus.circle") }
                     }

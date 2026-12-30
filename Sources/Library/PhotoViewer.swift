@@ -18,6 +18,7 @@ struct PhotoViewer: View {
     @State private var info: PickerTarget?
     @State private var denoise: PickerTarget?
     @State private var boardFor: PickerTarget?
+    @State private var feedFor: PickerTarget?
     @State private var export: ExportTarget?
     @State private var said: String?
 
@@ -66,6 +67,7 @@ struct PhotoViewer: View {
                 .sheet(item: $info) { t in PhotoInfoSheet(lib: lib, id: t.id).environmentObject(app) }
                 .sheet(item: $denoise) { t in DenoiseSheet(ids: [t.id]) { flash($0) }.environmentObject(app) }
                 .sheet(item: $boardFor) { t in BoardPicker(photoIDs: [t.id]) { flash($0) }.environmentObject(app) }
+                .sheet(item: $feedFor) { t in FeedPicker(photoIDs: [t.id]) { flash($0) }.environmentObject(app) }
                 .sheet(item: $albumFor) { t in AlbumPicker(photoIDs: [t.id]) { flash($0) }.environmentObject(app) }
                 .fullScreenCover(item: $export) { t in
                     if let api = app.api { ExportScreen(api: api, photos: t.photos) { said = $0 } }
@@ -103,6 +105,7 @@ struct PhotoViewer: View {
                 Button { info = PickerTarget(id: p.id) } label: { Label("Info", systemImage: "info.circle") }
                 Button { albumFor = PickerTarget(id: p.id) } label: { Label("Add to Album…", systemImage: "rectangle.stack.badge.plus") }
                 Button { boardFor = PickerTarget(id: p.id) } label: { Label("Add to Board…", systemImage: "square.on.square.dashed") }
+                Button { feedFor = PickerTarget(id: p.id) } label: { Label("Add to Instagram Feed…", systemImage: "square.grid.3x3") }
                 Button { denoise = PickerTarget(id: p.id) } label: { Label("Denoise…", systemImage: "wand.and.stars") }
                 if lib.scope == .deleted {
                     Button { Task { if await lib.restore([p.id], api: app.api) { flash("Restored"); settle(p.id) } } } label: {

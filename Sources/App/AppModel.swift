@@ -32,7 +32,7 @@ final class AppModel: ObservableObject {
     /// Sync and settings; the import screen.
     @Published var showStatus = false
     @Published var showImport = false
-    /// The board shown full screen, over everything.
+    /// The board or feed shown full screen, over everything.
     @Published var board: BoardTarget?
 
     /// `afterSheet`: a sheet is closing right now, and iOS only presents once it's gone.

@@ -63,6 +63,7 @@ targets:
       - path: Tests
       - path: Sources/Import/ImportFingerprint.swift
       - path: Sources/Boards/BoardModel.swift
+      - path: Sources/Feeds/FeedModel.swift
       - path: Sources/Server/JSONValue.swift
       - path: Sources/Sync/SyncTypes.swift
       - path: Sources/Sync/SyncStore.swift

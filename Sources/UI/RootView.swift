@@ -27,7 +27,9 @@ struct RootView: View {
         .sheet(isPresented: $model.showStatus) { StatusView().environmentObject(model) }
         .background { Color.clear.sheet(isPresented: $model.showImport) { ImportHubView().environmentObject(model) } }
         .background { Color.clear.fullScreenCover(item: $model.review) { r in ReviewView(r).environmentObject(model) } }
-        .fullScreenCover(item: $model.board) { b in BoardScreen(b).environmentObject(model) }
+        .fullScreenCover(item: $model.board) { b in
+            Group { if case .feed = b { FeedScreen(b) } else { BoardScreen(b) } }.environmentObject(model)
+        }
         .onReceive(NotificationCenter.default.publisher(for: .p3kImported)) { _ in Task { await LibraryStore.shared.sync() } }
         .onReceive(ImportEngine.shared.$notice) { n in
             guard let n else { return }

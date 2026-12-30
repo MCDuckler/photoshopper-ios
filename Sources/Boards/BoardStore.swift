@@ -1,10 +1,11 @@
 import Foundation
 import Combine
 
-/// What to open: a free board, or an album's own board.
+/// What to open: a free board, an album's own board, or a feed (kept as a board).
 enum BoardTarget: Hashable, Identifiable {
     case board(Int, String)
     case album(Int, String)
+    case feed(Int, String)
 
     var id: String { key }
     /// Names the board's files and settings on this phone.
@@ -12,10 +13,11 @@ enum BoardTarget: Hashable, Identifiable {
         switch self {
         case .board(let id, _): return "b\(id)"
         case .album(let id, _): return "a\(id)"
+        case .feed(let id, _): return "f\(id)"
         }
     }
     var title: String {
-        switch self { case .board(_, let n), .album(_, let n): return n }
+        switch self { case .board(_, let n), .album(_, let n), .feed(_, let n): return n }
     }
 }
 
@@ -45,7 +47,7 @@ extension API {
     /// The board's JSON (kept as data too: the cache and the items' write times come from it).
     func boardData(_ t: BoardTarget) async throws -> Data {
         switch t {
-        case .board(let id, _): return try await send(request("/api/boards/\(id)", timeout: 30)).0
+        case .board(let id, _), .feed(let id, _): return try await send(request("/api/boards/\(id)", timeout: 30)).0
         case .album(let id, _): return try await send(request("/api/albums/\(id)/board", timeout: 30)).0
         }
     }

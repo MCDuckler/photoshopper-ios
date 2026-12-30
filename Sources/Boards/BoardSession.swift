@@ -178,7 +178,7 @@ final class BoardSession: ObservableObject {
         } while reloadAgain
     }
 
-    private func loadPhotos(_ ids: [String]) async throws {
+    func loadPhotos(_ ids: [String]) async throws {
         guard let api, !ids.isEmpty else { return }
         for p in try await api.items(ids) { photos[p.id] = p }
     }
@@ -227,7 +227,7 @@ final class BoardSession: ObservableObject {
     func states(_ ids: some Sequence<String>) -> [BoardState] { ids.map { BoardState(id: $0, item: items[$0]) } }
 
     /// Runs a change to these items as one undoable step.
-    private func change(_ ids: some Sequence<String>, _ body: (inout BoardItems) -> Void) {
+    func change(_ ids: some Sequence<String>, _ body: (inout BoardItems) -> Void) {
         let before = states(Array(Set(ids)))
         body(&items)
         commit(before)
@@ -759,7 +759,7 @@ final class BoardSession: ObservableObject {
         do {
             try await api.patchBoard(boardID, name: t)
             name = t
-            await BoardStore.shared.load(api)
+            if case .feed = target { await FeedStore.shared.load(api) } else { await BoardStore.shared.load(api) }
         } catch { toast = error.localizedDescription }
     }
 

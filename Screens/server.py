@@ -1,5 +1,5 @@
 """A stand-in for the Photoshopper engine, just enough to look at the app: made-up photos
-(coloured gradients), albums, folders, a board and a gallery. Edits are kept while it runs.
+(coloured gradients), albums, folders, a board, a feed and a gallery. Edits are kept while it runs.
 
     python3 server.py 8199
 """
@@ -47,6 +47,22 @@ PHOTOS, ALBUMS = library()
 BY_ID = {p["id"]: p for p in PHOTOS}
 PNG = {}
 EDITS = {p["id"]: {} for p in PHOTOS if p["has_edit"]}
+
+
+def feed():
+    """14 posts, the second with three photos, and five photos not placed."""
+    ids = [p["id"] for p in PHOTOS[40:61]]
+    item = {"w": 1, "h": 1, "rot": 0, "z": 0, "parent": None, "photo_id": None, "data": {}, "updated_at": 1.0}
+    posts = [{**item, "id": "post%d" % i, "kind": "frame", "x": 0, "y": i} for i in range(14)]
+    into = [0, 1, 1, 1] + list(range(2, 14)) + [None] * 5
+    photos = [{**item, "id": "shot%d" % i, "kind": "photo", "photo_id": pid, "x": i, "y": 0, "parent": None if into[i] is None else "post%d" % into[i]}
+              for i, pid in enumerate(ids)]
+    covers = [next(p["photo_id"] for p in photos if p["parent"] == f["id"]) for f in posts]
+    return ({"id": 7, "name": "Night Diary", "album_id": None, "updated_at": 2.0, "kind": "feed", "photos": 16, "posts": 14, "cover_id": covers[0], "cover_ids": covers[:9]},
+            {"id": 7, "name": "Night Diary", "album_id": None, "bg": "dots", "version": 1, "kind": "feed", "items": posts + photos})
+
+
+FEED, FEED_DOC = feed()
 
 
 def public(o):
@@ -128,6 +144,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"items": [], "next_cursor": None})
             at, n = int(q.get("cursor", 0)), int(q.get("limit", 500))
             return self.reply({"items": [public(p) for p in PHOTOS[at:at + n]], "next_cursor": str(at + n) if at + n < len(PHOTOS) else None})
+        if path == "/api/boards/7":
+            return self.reply(FEED_DOC)
+        if path == "/api/boards" and q.get("kind") == "feed":
+            return self.reply({"items": [FEED]})
         if path == "/api/boards":
             return self.reply({"items": [{"id": 1, "name": "Exhibition", "album_id": None, "updated_at": 2.0, "photos": 12, "cover_id": PHOTOS[3]["id"]},
                                          {"id": 2, "name": ALBUMS[1]["name"], "album_id": ALBUMS[1]["id"], "updated_at": 1.0, "photos": 9, "cover_id": ALBUMS[1]["_ids"][0]}]})
@@ -165,6 +185,8 @@ class Handler(BaseHTTPRequestHandler):
             ops = json.loads(body)["ops"]
             return self.reply({"results": [{"client_op_id": o["client_op_id"], "applied": True} for o in ops], "head": 1})
         path = urlparse(self.path).path
+        if path == "/api/boards/7/ops":
+            return self.reply({"applied": [], "stale": [], "errors": []})
         if m := re.fullmatch(r"/api/photos/(\w{16})/(\w+)", path):
             p = BY_ID[m[1]]
             if m[2] == "edit" and self.command == "PUT":

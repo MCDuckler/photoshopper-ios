@@ -201,6 +201,8 @@ struct BoardDoc: Codable {
     var camera: BoardCamera?
     var version: Int?
     var items: [BoardItem]
+    /// "board" or "feed" (older servers leave it out).
+    var kind: String?
 }
 
 /// A row of the boards list.
@@ -211,6 +213,10 @@ struct BoardInfo: Codable, Identifiable, Hashable {
     var updated_at: Double?
     var photos: Int?
     var cover_id: String?
+    // of a feed (`FeedModel`)
+    var kind: String?
+    var posts: Int?
+    var cover_ids: [String]?
 }
 
 // MARK: - The open board's items
