@@ -130,7 +130,7 @@ struct FeedPostView: View {
     private var icons: some View {
         HStack(spacing: 14) {
             count("heart", "128")
-            count("bubble.right", "12")
+            count("message", "12", flip: true)
             count("arrow.2.squarepath", "3")
             count("paperplane", "8")
             Spacer()
@@ -141,9 +141,9 @@ struct FeedPostView: View {
         .accessibilityHidden(true)
     }
 
-    private func count(_ symbol: String, _ n: String) -> some View {
+    private func count(_ symbol: String, _ n: String, flip: Bool = false) -> some View {
         HStack(spacing: 5) {
-            Image(systemName: symbol).font(.system(size: 21))
+            Image(systemName: symbol).font(.system(size: 21)).scaleEffect(x: flip ? -1 : 1, y: 1)
             Text(n).font(.system(size: 13, weight: .semibold))
         }
     }
