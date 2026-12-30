@@ -1,8 +1,8 @@
 {
-  "version": "0.13.0",
-  "build": "202612272332",
-  "bytes": 3578220,
-  "built": "2026-12-27T23:41:47Z",
-  "url": "https://github.com/MCDuckler/photoshopper-ios/releases/download/ios-0.13.0-202612272332/dance.duckduck.p3k.ipa",
-  "notes": "Export for stories and posts with borders, Auto strength, Auto on a selection"
+  "version": "0.14.0",
+  "build": "202612302005",
+  "bytes": 3882586,
+  "built": "2026-12-30T20:10:41Z",
+  "url": "https://github.com/MCDuckler/photoshopper-ios/releases/download/ios-0.14.0-202612302005/dance.duckduck.p3k.ipa",
+  "notes": "Feeds: a mock-up of your Instagram profile to pick and order photos for (0.14.0)"
 }
