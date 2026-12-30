@@ -91,22 +91,35 @@ jobs:
           python3 Screens/server.py 8199 > server.log 2>&1 &
           runtime="$(xcrun simctl list runtimes -j | python3 -c "import json,sys; print([r['identifier'] for r in json.load(sys.stdin)['runtimes'] if r['isAvailable'] and 'iOS' in r['identifier']][-1])")"
           udid="$(xcrun simctl create p3k com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation "$runtime")"
+          xcrun simctl boot "$udid"
+          xcodebuild build-for-testing -project Photoshopper3000.xcodeproj -scheme P3KScreens -destination "id=$udid" -derivedDataPath build-screens \
+            CURRENT_PROJECT_VERSION="${{ steps.v.outputs.build }}" CODE_SIGNING_ALLOWED=NO > screens.log 2>&1 || { grep -E "error:|\*\* TEST" screens.log | head -40; echo "::error::building the walk failed"; exit 1; }
+          # A new simulator is so slow at first that the first test runs into timeouts: start the app
+          # once, until it asks the server for something, before anything is measured.
+          xcrun simctl bootstatus "$udid"
+          xcrun simctl install "$udid" build-screens/Build/Products/Debug-iphonesimulator/Photoshopper3000.app
+          xcrun simctl privacy "$udid" grant photos dance.duckduck.p3k || true
+          xcrun simctl launch "$udid" dance.duckduck.p3k -serverURL http://127.0.0.1:8199 -reviewEffects NO &
+          for _ in $(seq 60); do if grep -q "GET /api" server.log; then break; fi; sleep 5; done
+          grep -q "GET /api" server.log && echo "the app is up after ${SECONDS} s" || echo "::warning::the app did not come up before the tests"
+          sleep 20
+          xcrun simctl terminate "$udid" dance.duckduck.p3k || true
           code=0
           if [ -n "$ONLY" ]; then
-            xcodebuild test -project Photoshopper3000.xcodeproj -scheme P3KScreens -destination "id=$udid" -derivedDataPath build-screens \
+            xcodebuild test-without-building -project Photoshopper3000.xcodeproj -scheme P3KScreens -destination "id=$udid" -derivedDataPath build-screens \
               "-only-testing:P3KScreens/ScreensTests/$ONLY" \
-              -resultBundlePath screens.xcresult CODE_SIGNING_ALLOWED=NO > screens.log 2>&1 || code=1
+              -resultBundlePath screens.xcresult CODE_SIGNING_ALLOWED=NO >> screens.log 2>&1 || code=1
             xcrun xcresulttool export attachments --path screens.xcresult --output-path screens || true
             [ $code = 0 ] || { grep -E "error:|failed|\*\* TEST" screens.log | head -40; echo "::error::$ONLY failed"; exit 1; }
             exit 0
           fi
-          xcodebuild test -project Photoshopper3000.xcodeproj -scheme P3KScreens -destination "id=$udid" -derivedDataPath build-screens \
+          xcodebuild test-without-building -project Photoshopper3000.xcodeproj -scheme P3KScreens -destination "id=$udid" -derivedDataPath build-screens \
             -skip-testing:P3KScreens/ScreensTests/testDark -skip-testing:P3KScreens/ScreensTests/testDragTimes \
-            -resultBundlePath screens.xcresult CURRENT_PROJECT_VERSION="${{ steps.v.outputs.build }}" CODE_SIGNING_ALLOWED=NO > screens.log 2>&1 || code=1
+            -resultBundlePath screens.xcresult CURRENT_PROJECT_VERSION="${{ steps.v.outputs.build }}" CODE_SIGNING_ALLOWED=NO >> screens.log 2>&1 || code=1
           xcrun simctl boot "$udid" 2> /dev/null || true
           xcrun simctl bootstatus "$udid"
           xcrun simctl ui "$udid" appearance dark
-          xcodebuild test -project Photoshopper3000.xcodeproj -scheme P3KScreens -destination "id=$udid" -derivedDataPath build-screens \
+          xcodebuild test-without-building -project Photoshopper3000.xcodeproj -scheme P3KScreens -destination "id=$udid" -derivedDataPath build-screens \
             -only-testing:P3KScreens/ScreensTests/testDark \
             -resultBundlePath dark.xcresult CURRENT_PROJECT_VERSION="${{ steps.v.outputs.build }}" CODE_SIGNING_ALLOWED=NO >> screens.log 2>&1 || code=1
           xcrun xcresulttool export attachments --path screens.xcresult --output-path screens || true

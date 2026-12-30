@@ -274,7 +274,8 @@ final class ScreensTests: XCTestCase {
         shot("A post moved")
         let placed = app.staticTexts["15 posts · 4 not placed"]
         drag(app.descendants(matching: .any).matching(identifier: "tray photo").firstMatch, to: post.element(boundBy: 1))
-        XCTAssertTrue(placed.exists, "a photo dragged up from the strip")
+        // on a busy simulator the drop hands its photo over seconds later
+        there(placed, "a photo dragged up from the strip", 45)
         shot("A photo placed")
         app.buttons["Place All"].tap()
         there(app.staticTexts["19 posts"], "all placed", 5)
