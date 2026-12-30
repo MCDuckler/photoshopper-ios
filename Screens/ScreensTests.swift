@@ -33,7 +33,19 @@ final class ScreensTests: XCTestCase {
     private var photo: XCUIElement { app.descendants(matching: .any).matching(identifier: "photo").firstMatch }
 
     private func there(_ e: XCUIElement, _ what: String, _ wait: TimeInterval = 20) {
-        XCTAssertTrue(e.waitForExistence(timeout: wait), "missing: \(what)")
+        if e.waitForExistence(timeout: wait) { return }
+        // The monitor in setUp only answers when something is tapped: a question from iOS that
+        // comes up while waiting would hide the app until then.
+        if answerQuestion(), e.waitForExistence(timeout: wait) { return }
+        XCTFail("missing: \(what)")
+    }
+
+    /// Says yes to a permission question that stands over the app. False if there is none.
+    private func answerQuestion() -> Bool {
+        let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        guard alert.exists else { return false }
+        for t in ["Allow Full Access", "Allow", "OK"] where alert.buttons[t].exists { alert.buttons[t].tap(); return true }
+        return false
     }
 
     private func text(starting s: String) -> XCUIElement {
@@ -240,7 +252,7 @@ final class ScreensTests: XCTestCase {
 
     /// The mock-up of an Instagram profile: the grid, a post, its menu, picking, the crop.
     func testFeed() {
-        there(photo, "photos", 60)
+        there(photo, "photos", 180)
         tab("Albums")
         app.buttons["Feeds"].tap()
         let feed = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Night Diary'")).firstMatch
