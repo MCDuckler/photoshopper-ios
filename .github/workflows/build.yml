@@ -15,6 +15,10 @@ on:
         description: "Publish a Release + SideStore update (off = compile check only)"
         type: boolean
         default: true
+      only:
+        description: "With publish off: walk through just this screen test, e.g. testFeed, and skip the rest"
+        type: string
+        default: ""
   push:
     tags: ["v*"]
 
@@ -56,6 +60,7 @@ jobs:
           echo "tag=ios-$ver-$build" >> "$GITHUB_OUTPUT"
 
       - name: Build, unsigned
+        if: inputs.publish || !inputs.only
         run: |
           set -o pipefail
           xcodebuild -project Photoshopper3000.xcodeproj -scheme Photoshopper3000 \
@@ -69,7 +74,7 @@ jobs:
 
       # Same job as the build: macOS runners are scarce, one per run is enough.
       - name: Unit tests on a simulator
-        if: success() || failure()
+        if: (success() || failure()) && (inputs.publish || !inputs.only)
         run: |
           udid="$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k,v in sorted(d.items(), reverse=True) if 'iOS' in k for x in v if x['name'].startswith('iPhone')))")"
           set -o pipefail
@@ -80,13 +85,23 @@ jobs:
       # Test builds only: every screen of the app, on the smallest iPhone, over made-up photos.
       - name: Pictures of every screen
         if: (success() || failure()) && github.event_name == 'workflow_dispatch' && !inputs.publish
+        env:
+          ONLY: ${{ inputs.only }}
         run: |
           python3 Screens/server.py 8199 > server.log 2>&1 &
           runtime="$(xcrun simctl list runtimes -j | python3 -c "import json,sys; print([r['identifier'] for r in json.load(sys.stdin)['runtimes'] if r['isAvailable'] and 'iOS' in r['identifier']][-1])")"
           udid="$(xcrun simctl create p3k com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation "$runtime")"
           code=0
+          if [ -n "$ONLY" ]; then
+            xcodebuild test -project Photoshopper3000.xcodeproj -scheme P3KScreens -destination "id=$udid" -derivedDataPath build-screens \
+              "-only-testing:P3KScreens/ScreensTests/$ONLY" \
+              -resultBundlePath screens.xcresult CODE_SIGNING_ALLOWED=NO > screens.log 2>&1 || code=1
+            xcrun xcresulttool export attachments --path screens.xcresult --output-path screens || true
+            [ $code = 0 ] || { grep -E "error:|failed|\*\* TEST" screens.log | head -40; echo "::error::$ONLY failed"; exit 1; }
+            exit 0
+          fi
           xcodebuild test -project Photoshopper3000.xcodeproj -scheme P3KScreens -destination "id=$udid" -derivedDataPath build-screens \
-            -skip-testing:P3KScreens/ScreensTests/testDark \
+            -skip-testing:P3KScreens/ScreensTests/testDark -skip-testing:P3KScreens/ScreensTests/testDragTimes \
             -resultBundlePath screens.xcresult CURRENT_PROJECT_VERSION="${{ steps.v.outputs.build }}" CODE_SIGNING_ALLOWED=NO > screens.log 2>&1 || code=1
           xcrun simctl boot "$udid" 2> /dev/null || true
           xcrun simctl bootstatus "$udid"
@@ -117,6 +132,7 @@ jobs:
             test.log
 
       - name: Wrap as ipa
+        if: inputs.publish || !inputs.only
         run: |
           # An ipa is a zip with the .app inside a folder called Payload. It is named after the
           # bundle ID on purpose: for sidestore://install links SideStore takes the file name as

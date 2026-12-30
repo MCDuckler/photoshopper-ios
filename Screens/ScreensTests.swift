@@ -218,6 +218,39 @@ final class ScreensTests: XCTestCase {
         Thread.sleep(forTimeInterval: 1.5)
     }
 
+    /// Which drags work: a line for each in the log, however long the hold. Not part of the walk.
+    func testDragTimes() {
+        let post = app.descendants(matching: .any).matching(identifier: "post")
+        let tray = app.descendants(matching: .any).matching(identifier: "tray photo").firstMatch
+        func open() {
+            there(photo, "photos", 180)
+            tab("Albums")
+            app.buttons["Feeds"].tap()
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Night Diary'")).firstMatch.tap()
+            there(post.firstMatch, "the grid")
+            Thread.sleep(forTimeInterval: 3)
+        }
+        func go(_ what: String, _ from: XCUIElement, _ to: Int, _ hold: TimeInterval, _ speed: XCUIGestureVelocity = .slow) {
+            from.press(forDuration: hold, thenDragTo: post.element(boundBy: to), withVelocity: speed, thenHoldForDuration: 1)
+            Thread.sleep(forTimeInterval: 1.5)
+            let undo = app.buttons["Undo"].firstMatch
+            let moved = undo.isEnabled
+            NSLog("DRAGTIME %@ hold %.1f: %@", what, hold, moved ? "MOVED" : "stayed")
+            print("DRAGTIME \(what) hold \(hold): \(moved ? "MOVED" : "stayed")")
+            XCTAssertTrue(moved, "\(what), held \(hold) s, stayed")
+            if moved { undo.tap(); Thread.sleep(forTimeInterval: 1) }
+        }
+        open()
+        for hold in [1.0, 1.0, 0.5, 1.0, 0.7, 2.0] { go("grid", post.element(boundBy: 0), 2, hold) }
+        go("grid down", post.element(boundBy: 0), 4, 1)
+        go("grid fast", post.element(boundBy: 0), 2, 1, .fast)
+        app.terminate()
+        app.launch()
+        open()
+        for hold in [1.0, 2.0] { go("strip", tray, 1, hold) }
+        go("grid after strip", post.element(boundBy: 0), 2, 1)
+    }
+
     /// The mock-up of an Instagram profile: the grid, a post, its menu, picking, the crop.
     func testFeed() {
         there(photo, "photos", 60)
