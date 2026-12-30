@@ -170,7 +170,7 @@ struct FeedThumb: View {
     }
 }
 
-/// One entry of a post's menu, for SwiftUI and UIKit alike.
+/// One entry of a post's menu.
 struct FeedAction: Identifiable {
     let title: String
     let symbol: String
@@ -179,11 +179,6 @@ struct FeedAction: Identifiable {
     var children: [FeedAction] = []
     var run: () -> Void = {}
     var id: String { title }
-
-    @MainActor var element: UIMenuElement {
-        if !children.isEmpty { return UIMenu(title: title, image: UIImage(systemName: symbol), children: children.map(\.element)) }
-        return UIAction(title: title, image: symbol.isEmpty ? nil : UIImage(systemName: symbol), attributes: destructive ? .destructive : [], state: on ? .on : .off) { _ in run() }
-    }
 }
 
 /// Cells follow the width (turned phone, iPad windows).
@@ -200,7 +195,8 @@ private final class FeedCollection: UICollectionView {
 }
 
 /// The profile grid. UIKit's collection view, because it has the system's drag and drop: hold a
-/// post and move it, the others make room, and the grid scrolls at its edges.
+/// post and move it, the others make room, and the grid scrolls at its edges. Holding does only
+/// that: a menu there opens under the finger and the post stays put (its menu is in the posts).
 struct FeedGrid: UIViewRepresentable {
     let posts: [FeedPost]
     let photos: [String: PhotoItem]
@@ -209,7 +205,6 @@ struct FeedGrid: UIViewRepresentable {
     let selected: Set<String>
     let profile: FeedProfile
     let tap: (String) -> Void
-    let menu: (FeedPost) -> [[FeedAction]]
     /// Puts posts, or photos of the tray, before a post (nil: last). Gives the posts after it.
     let drop: ([String], String?) -> [FeedPost]
 
@@ -264,7 +259,11 @@ struct FeedGrid: UIViewRepresentable {
             case .profile:
                 let p = parent.profile
                 c.contentConfiguration = UIHostingConfiguration { p }.margins(.all, 0)
+                // this cell may have been a post before
                 c.isAccessibilityElement = false
+                c.accessibilityLabel = nil
+                c.accessibilityTraits = []
+                c.accessibilityIdentifier = nil
             case .post(let id):
                 guard let i = posts.firstIndex(where: { $0.id == id }) else { return }
                 let post = posts[i], on = parent.selected.contains(id)
@@ -312,14 +311,6 @@ struct FeedGrid: UIViewRepresentable {
         func collectionView(_ v: UICollectionView, shouldSelectItemAt i: IndexPath) -> Bool {
             if let p = post(at: i) { parent.tap(p.id) }
             return false
-        }
-
-        func collectionView(_ v: UICollectionView, contextMenuConfigurationForItemsAt at: [IndexPath], point: CGPoint) -> UIContextMenuConfiguration? {
-            guard !parent.selecting, let i = at.first, let p = post(at: i) else { return nil }
-            let groups = parent.menu(p)
-            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
-                UIMenu(children: groups.map { UIMenu(options: .displayInline, children: $0.map(\.element)) })
-            }
         }
 
         // MARK: dragging

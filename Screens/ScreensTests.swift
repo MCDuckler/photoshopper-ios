@@ -212,17 +212,10 @@ final class ScreensTests: XCTestCase {
         shot("A folder")
     }
 
-    /// Holds `a` and drags it onto `b`. How long to hold depends on the simulator's mood: too
-    /// long and the menu opens instead, so that is closed and tried again.
-    private func drag(_ a: XCUIElement, to b: XCUIElement, until done: () -> Bool) {
-        for hold in [0.7, 1.1, 0.5] where !done() {
-            a.press(forDuration: hold, thenDragTo: b, withVelocity: .slow, thenHoldForDuration: 1)
-            Thread.sleep(forTimeInterval: 1.5)
-            if app.buttons["View Photo"].exists {
-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.95)).tap()
-                Thread.sleep(forTimeInterval: 1)
-            }
-        }
+    /// Holds `a` as long as people do and drags it onto `b`.
+    private func drag(_ a: XCUIElement, to b: XCUIElement) {
+        a.press(forDuration: 1, thenDragTo: b, withVelocity: .slow, thenHoldForDuration: 1)
+        Thread.sleep(forTimeInterval: 1.5)
     }
 
     /// The mock-up of an Instagram profile: the grid, a post, its menu, picking, the crop.
@@ -238,12 +231,12 @@ final class ScreensTests: XCTestCase {
         there(post.firstMatch, "the grid")
         shot("A feed's grid")
         // hold the first post and move it to the third place: the one with three photos leads
-        drag(post.element(boundBy: 0), to: post.element(boundBy: 2)) { post.element(boundBy: 0).label.contains("3 photos") }
+        drag(post.element(boundBy: 0), to: post.element(boundBy: 2))
         XCTAssertTrue(post.element(boundBy: 0).label.contains("3 photos"), "the first post didn't move: \(post.element(boundBy: 0).label)")
         XCTAssertTrue(app.staticTexts["14 posts · 5 not placed"].exists, "still 14 posts")
         shot("A post moved")
         let placed = app.staticTexts["15 posts · 4 not placed"]
-        drag(app.descendants(matching: .any).matching(identifier: "tray photo").firstMatch, to: post.element(boundBy: 1)) { placed.exists }
+        drag(app.descendants(matching: .any).matching(identifier: "tray photo").firstMatch, to: post.element(boundBy: 1))
         XCTAssertTrue(placed.exists, "a photo dragged up from the strip")
         shot("A photo placed")
         app.buttons["Place All"].tap()

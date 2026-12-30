@@ -70,7 +70,6 @@ struct FeedScreen: View {
         let profile = FeedProfile(name: s.name, posts: posts.count, rename: { newName = s.name; naming = true }, add: { pickAlbum = true })
         return FeedGrid(posts: posts, photos: s.photos, api: app.api, selecting: selecting, selected: s.sel, profile: profile,
                         tap: { id in if selecting { mark(id) } else { show(id) } },
-                        menu: { p in actions(p, nil) },
                         drop: { ids, before in
                             s.feedChange { $0.feedPlace(ids, before: before) }
                             endSelection()
@@ -198,18 +197,17 @@ struct FeedScreen: View {
         if s.feedPosts.isEmpty { reading = nil }
     }
 
-    /// What a post's menu offers. `shot`: the photo of it that shows (in the scrolling view).
-    private func actions(_ p: FeedPost, _ shot: FeedShot?) -> [[FeedAction]] {
-        let one = shot ?? p.shots[0]
+    /// What a post's menu offers. `shot`: the photo of it that shows.
+    private func actions(_ p: FeedPost, _ shot: FeedShot) -> [[FeedAction]] {
         var look = [FeedAction(title: "Shape", symbol: "aspectratio", children: FeedRatio.allCases.map { r in
             FeedAction(title: r.label, symbol: "", on: r == p.ratio) { s.feedShape(r, [p.id]) }
         })]
-        look.append(FeedAction(title: "Crop…", symbol: "crop") { crop = CropTarget(post: p.id, shot: one.id) })
-        look.append(FeedAction(title: "View Photo", symbol: "arrow.up.left.and.arrow.down.right") { view(one.photo) })
+        look.append(FeedAction(title: "Crop…", symbol: "crop") { crop = CropTarget(post: p.id, shot: shot.id) })
+        look.append(FeedAction(title: "View Photo", symbol: "arrow.up.left.and.arrow.down.right") { view(shot.photo) })
         var out = [look]
         if p.shots.count > 1 {
             var several: [FeedAction] = []
-            if let shot, let i = p.shots.firstIndex(of: shot) {
+            if let i = p.shots.firstIndex(of: shot) {
                 if i > 0 {
                     several.append(FeedAction(title: "Show This Photo First", symbol: "arrow.left.to.line") { s.feedChange { $0.feedSlide(shot.id, to: 0) } })
                     several.append(FeedAction(title: "Move Photo Left", symbol: "arrow.left") { s.feedChange { $0.feedSlide(shot.id, to: i - 1) } })
@@ -222,9 +220,7 @@ struct FeedScreen: View {
             several.append(FeedAction(title: "Split into Single Posts", symbol: "square.split.2x1") { s.feedChange { $0.feedSplit(p.id) } })
             out.append(several)
         }
-        var rest = [FeedAction(title: "Add to Album…", symbol: "rectangle.stack.badge.plus") { addToAlbum = AddTarget(photos: p.shots.map(\.photo)) }]
-        if shot == nil { rest.insert(FeedAction(title: "Select", symbol: "checkmark.circle") { selecting = true; mark(p.id) }, at: 0) }
-        out.append(rest)
+        out.append([FeedAction(title: "Add to Album…", symbol: "rectangle.stack.badge.plus") { addToAlbum = AddTarget(photos: p.shots.map(\.photo)) }])
         out.append([FeedAction(title: "Back to Not Placed", symbol: "tray.and.arrow.down", destructive: true) { takeOff([p.id]) }])
         return out
     }
