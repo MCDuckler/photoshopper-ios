@@ -96,7 +96,7 @@ struct PhotoViewer: View {
             Button { edit(p) } label: { Image(systemName: "slider.horizontal.3") }
                 .accessibilityLabel("Edit")
                 .padding(.trailing, 14)
-            Button { Task { await favorite(p) } } label: {
+            Button { favorite(p) } label: {
                 Image(systemName: p.isFavorite ? "heart.fill" : "heart").foregroundStyle(p.isFavorite ? Theme.red : .primary)
             }
             .accessibilityLabel(p.isFavorite ? "Unfavourite" : "Favourite")
@@ -112,7 +112,7 @@ struct PhotoViewer: View {
                         Label("Restore", systemImage: "arrow.uturn.backward")
                     }
                 } else {
-                    Button { Task { if await lib.setFlags([p.id], hidden: !(p.hidden ?? false), api: app.api) { flash(p.hidden == true ? "Unhidden" : "Hidden"); settle(p.id) } } } label: {
+                    Button { lib.setFlags([p.id], hidden: !(p.hidden ?? false)); flash(p.hidden == true ? "Unhidden" : "Hidden"); settle(p.id) } label: {
                         Label(p.hidden == true ? "Unhide" : "Hide", systemImage: p.hidden == true ? "eye" : "eye.slash")
                     }
                     Button(role: .destructive) { Task { await trash(p) } } label: { Label("Delete", systemImage: "trash") }
@@ -179,9 +179,9 @@ struct PhotoViewer: View {
         editing = EditorTarget(items: all, index: all.firstIndex { $0.id == p.id } ?? 0)
     }
 
-    private func favorite(_ p: PhotoItem) async {
+    private func favorite(_ p: PhotoItem) {
         UISelectionFeedbackGenerator().selectionChanged()
-        _ = await lib.setFlags([p.id], favorite: !p.isFavorite, api: app.api)
+        lib.setFlags([p.id], favorite: !p.isFavorite)
         settle(p.id)
     }
 

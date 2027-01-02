@@ -86,6 +86,9 @@ final class ReviewModel: ObservableObject {
             for i in items.indices where set.contains(items[i].id) { items[i].rating = r }
         case .edited(let id, let has, let at):
             if let i = items.firstIndex(where: { $0.id == id }) { items[i].has_edit = has; items[i].edited_at = has ? at : nil }
+        case .flags(let ids, let f, let h):
+            let set = Set(ids)
+            for i in items.indices where set.contains(items[i].id) { if let f { items[i].favorite = f }; if let h { items[i].hidden = h } }
         case .album:
             break
         }

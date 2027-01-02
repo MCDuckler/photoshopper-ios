@@ -6,6 +6,9 @@ struct PlaceView: View {
     @StateObject private var lib: LibraryModel
     @ObservedObject private var store = LibraryStore.shared
     @ObservedObject private var albums = AlbumStore.shared
+    @ObservedObject private var people = PeopleStore.shared
+    @State private var naming: Person?
+    @State private var toast: String?
     @State private var searching = false
     @FocusState private var typing: Bool
 
@@ -30,11 +33,17 @@ struct PlaceView: View {
             .navigationTitle(title)
             .navigationBarBackButtonHidden(lib.selecting)
             .task { await store.sync() }
+            .toast($toast)
+            .sheet(item: $naming) { p in
+                // brought together with someone else: their photos show from now on
+                NamePersonSheet(person: p) { now in lib.scope = .person(now, people.name(now)) }
+            }
     }
 
     /// The album may have been renamed since.
     private var title: String {
         if case .album(let id, _) = lib.scope, let a = albums.albums.first(where: { $0.id == id }) { return a.name }
+        if case .person(let id, _) = lib.scope { return people.name(id) }
         return lib.scope.title
     }
 
@@ -64,6 +73,16 @@ struct PlaceView: View {
             }
             if case .album(let id, _) = lib.scope {
                 Button { app.show(.album(id, title)) } label: { Label("Arrange on the Board", systemImage: "square.on.square.dashed") }
+            }
+            if case .person(let id, _) = lib.scope {
+                if let p = people[id] {
+                    Button { naming = p } label: { Label(p.name == nil ? "Add Name…" : "Change Name…", systemImage: "person.text.rectangle") }
+                }
+                if people.undoable != nil {
+                    Button { Task { do { try await people.undo(); toast = "Undone" } catch { toast = error.localizedDescription } } } label: {
+                        Label("Undo Last Change to People", systemImage: "arrow.uturn.backward")
+                    }
+                }
             }
             Button { searching.toggle(); if searching { typing = true } else { lib.search.text = "" } } label: {
                 Label(searching ? "Close Search" : "Search Here", systemImage: "magnifyingglass")

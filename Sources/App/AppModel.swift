@@ -333,6 +333,11 @@ enum Settings {
         get { d.object(forKey: "lastSync") as? Date }
         set { d.set(newValue, forKey: "lastSync") }
     }
+    /// The whole Photos library was searched for duplicates once.
+    static var searchedPhotos: Bool {
+        get { d.bool(forKey: "searchedPhotos") }
+        set { d.set(newValue, forKey: "searchedPhotos") }
+    }
     static var backgroundSync: Bool {
         get { d.object(forKey: "backgroundSync") as? Bool ?? true }
         set { d.set(newValue, forKey: "backgroundSync") }

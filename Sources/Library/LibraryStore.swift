@@ -36,10 +36,14 @@ final class LibraryStore: ObservableObject {
     private(set) var copy = LibraryCopy()
     /// RAWs to see per album.
     private(set) var counts: [Int: Int] = [:]
+    /// … and per person.
+    private(set) var personCounts: [Int: Int] = [:]
+    private var people = PeopleIndex()
 
     /// Set by the app: what this phone calls itself, and its changes not sent yet.
     var own = ""
     var unsent: () -> [(ids: [String], rating: Int, ts: Double)] = { [] }
+    var unsentFlags: () -> [(ids: [String], favorite: Bool?, hidden: Bool?, ts: Double)] = { [] }
 
     private let db: LibraryDB
     private var opening: Task<Void, Never>?
@@ -57,6 +61,13 @@ final class LibraryStore: ObservableObject {
     // MARK: reading
 
     func count(_ a: Album) -> Int? { copy.complete ? counts[a.id] ?? 0 : nil }
+
+    func count(_ p: Person) -> Int? { copy.complete ? personCounts[p.id] ?? 0 : nil }
+
+    func setPeople(_ p: PeopleIndex) {
+        people = p
+        tell()
+    }
 
     /// Albums worth listing here: those with RAWs, and empty ones (to fill).
     var albums: [Album] { copy.complete ? copy.albums.filter { (counts[$0.id] ?? 0) > 0 || $0.count == 0 } : copy.albums }
@@ -82,7 +93,9 @@ final class LibraryStore: ObservableObject {
     }
 
     private func tell() {
+        copy.people = people        // the copy may be a new one
         counts = copy.albumCounts()
+        personCounts = copy.peopleCounts()
         changed.send(())
     }
 
@@ -130,7 +143,6 @@ final class LibraryStore: ObservableObject {
         new.library = id
         // first where the log stands, then the list: what changes meanwhile is caught up after
         new.seq = try await remote.changes(since: 1 << 52, limit: 1).head
-        func holdInto(_ c: inout LibraryCopy) { for u in unsent() { c.hold(u.ids, rating: u.rating, ts: u.ts) } }
         async let albums = remote.albums()
         async let phone = remote.phoneIDs()
         async let folders = remote.folders()
@@ -138,7 +150,7 @@ final class LibraryStore: ObservableObject {
             var cursor: String?
             repeat {
                 let page = try await remote.photos(query: part, cursor: cursor)
-                holdInto(&new)
+                holdUnsent(&new)
                 new.put(page.items)
                 cursor = page.next_cursor
                 if show {
@@ -238,7 +250,11 @@ final class LibraryStore: ObservableObject {
         save(.lists)
     }
 
-    private func holdUnsent() { for u in unsent() { copy.hold(u.ids, rating: u.rating, ts: u.ts) } }
+    private func holdUnsent() { holdUnsent(&copy) }
+    private func holdUnsent(_ c: inout LibraryCopy) {
+        for u in unsent() { c.hold(u.ids, rating: u.rating, ts: u.ts) }
+        for u in unsentFlags() { c.hold(u.ids, favorite: u.favorite, hidden: u.hidden, ts: u.ts) }
+    }
 
     /// Written off the main thread, one after the other, the newest state last.
     private func save(_ touched: LibraryCopy.Touched?) {

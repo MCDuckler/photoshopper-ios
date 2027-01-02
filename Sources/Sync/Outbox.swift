@@ -12,10 +12,12 @@ struct Op: Codable, Equatable {
     var recipe: JSONValue?
     var preset_id: Int?
     var album_id: Int?
+    var favorite: Bool?
+    var hidden: Bool?
     var client_op_id: String
 
     init(_ op: String, photoID: String? = nil, photoIDs: [String]? = nil, rating: Int? = nil,
-         recipe: JSONValue? = nil, presetID: Int? = nil, albumID: Int? = nil) {
+         recipe: JSONValue? = nil, presetID: Int? = nil, albumID: Int? = nil, favorite: Bool? = nil, hidden: Bool? = nil) {
         self.op = op
         self.ts = Date().timeIntervalSince1970
         self.photo_id = photoID
@@ -24,6 +26,8 @@ struct Op: Codable, Equatable {
         self.recipe = recipe
         self.preset_id = presetID
         self.album_id = albumID
+        self.favorite = favorite
+        self.hidden = hidden
         self.client_op_id = String(Int(ts * 1000), radix: 36) + String(UInt32.random(in: 0...UInt32.max), radix: 36)
     }
 }
@@ -32,6 +36,7 @@ struct Op: Codable, Equatable {
 /// before the server has even heard about it.
 enum LocalChange {
     case rating([String], Int)
+    case flags([String], favorite: Bool?, hidden: Bool?)
     case edited(String, Bool, Double)          // photo, has edit, edited_at
     case album(Int, [String], added: Bool)
 }
@@ -72,7 +77,17 @@ final class Outbox: ObservableObject {
         }
     }
 
+    /// Likes and hidings the server hasn't taken yet, oldest first.
+    var unsentFlags: [(ids: [String], favorite: Bool?, hidden: Bool?, ts: Double)] {
+        ops.filter { $0.op == "flag" }.map { ($0.photo_ids ?? [], $0.favorite, $0.hidden, $0.ts) }
+    }
+
     // MARK: writes
+
+    func flag(_ ids: [String], favorite: Bool? = nil, hidden: Bool? = nil) {
+        guard !ids.isEmpty, favorite != nil || hidden != nil else { return }
+        enqueue(Op("flag", photoIDs: ids, favorite: favorite, hidden: hidden), .flags(ids, favorite: favorite, hidden: hidden))
+    }
 
     func rate(_ ids: [String], _ rating: Int) {
         guard !ids.isEmpty else { return }

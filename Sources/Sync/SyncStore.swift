@@ -11,6 +11,9 @@ struct SyncedRow: Equatable {
     var assetID: String
     var bytes: Int
     var syncedAt: Date
+    /// The like both libraries last agreed on; nil: never compared. Whichever side differs
+    /// from it is the one that changed.
+    var liked: Bool? = nil
 }
 
 final class SyncStore: @unchecked Sendable {
@@ -43,6 +46,19 @@ final class SyncStore: @unchecked Sendable {
         var version = 0
         query("PRAGMA user_version", []) { version = Int(sqlite3_column_int($0, 0)) }
         if version < 1 { exec("DELETE FROM failures; PRAGMA user_version = 1;") }
+        // 0.15: likes; and replaced copies whose deletion was turned down once stayed in Photos
+        // next to the new version for good: those are offered once more.
+        if version < 2 {
+            for t in ["synced", "intents", "trash"] { exec("ALTER TABLE \(t) ADD COLUMN liked INTEGER") }
+            exec("""
+            UPDATE trash SET asked = 0 WHERE photo_id IN (SELECT photo_id FROM synced);
+            PRAGMA user_version = 2;
+            """)
+        }
+        exec("""
+        CREATE TABLE IF NOT EXISTS foreign_assets (asset_id TEXT PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS declined (photo_id TEXT PRIMARY KEY, recipe_hash TEXT NOT NULL);
+        """)
     }
 
     deinit { sqlite3_close(db) }
@@ -71,21 +87,22 @@ final class SyncStore: @unchecked Sendable {
         sqlite3_column_text(st, i).map { String(cString: $0) } ?? ""
     }
 
-    private static let cols = "photo_id, recipe_hash, variant, asset_id, bytes, synced_at"
+    private static let cols = "photo_id, recipe_hash, variant, asset_id, bytes, synced_at, liked"
 
     private func rows(_ table: String, _ tail: String = "") -> [SyncedRow] {
         var out: [SyncedRow] = []
         query("SELECT \(Self.cols) FROM \(table) \(tail)", []) { st in
             out.append(SyncedRow(photoID: col(st, 0), recipeHash: col(st, 1), variant: col(st, 2), assetID: col(st, 3),
                                  bytes: Int(sqlite3_column_int64(st, 4)),
-                                 syncedAt: Date(timeIntervalSince1970: sqlite3_column_double(st, 5))))
+                                 syncedAt: Date(timeIntervalSince1970: sqlite3_column_double(st, 5)),
+                                 liked: sqlite3_column_type(st, 6) == SQLITE_NULL ? nil : sqlite3_column_int(st, 6) == 1))
         }
         return out
     }
 
     private func put(_ table: String, _ r: SyncedRow) {
-        query("INSERT OR REPLACE INTO \(table)(\(Self.cols)) VALUES(?,?,?,?,?,?)",
-              [r.photoID, r.recipeHash, r.variant, r.assetID, r.bytes, r.syncedAt.timeIntervalSince1970])
+        query("INSERT OR REPLACE INTO \(table)(\(Self.cols)) VALUES(?,?,?,?,?,?,?)",
+              [r.photoID, r.recipeHash, r.variant, r.assetID, r.bytes, r.syncedAt.timeIntervalSince1970, r.liked.map { $0 ? 1 : 0 } as Any])
     }
 
     private func locked<T>(_ body: () -> T) -> T {
@@ -117,17 +134,41 @@ final class SyncStore: @unchecked Sendable {
             query("DELETE FROM trash WHERE asset_id = ?", [r.assetID])
             query("DELETE FROM intents WHERE photo_id = ?", [r.photoID])
             query("DELETE FROM failures WHERE photo_id = ?", [r.photoID])
+            query("DELETE FROM declined WHERE photo_id = ?", [r.photoID])
         }
     }
 
+    /// Both libraries have the same like now.
+    func agree(_ liked: Bool, _ photoIDs: [String]) {
+        transaction { for p in photoIDs { query("UPDATE synced SET liked = ? WHERE photo_id = ?", [liked ? 1 : 0, p]) } }
+    }
+
+    // MARK: photos in the album that aren't ours (no tag): looked at once
+
+    func foreign() -> Set<String> {
+        locked { var out = Set<String>(); query("SELECT asset_id FROM foreign_assets", []) { out.insert(col($0, 0)) }; return out }
+    }
+    func noteForeign(_ assetID: String) { locked { query("INSERT OR IGNORE INTO foreign_assets VALUES(?)", [assetID]) } }
+    func forgetForeign() { locked { exec("DELETE FROM foreign_assets") } }
+
+    // MARK: new versions the user didn't let replace the old one
+
+    func declined() -> [String: String] {
+        locked { var out: [String: String] = [:]; query("SELECT photo_id, recipe_hash FROM declined", []) { out[col($0, 0)] = col($0, 1) }; return out }
+    }
+    func decline(_ photoID: String, _ hash: String) { locked { query("INSERT OR REPLACE INTO declined VALUES(?,?)", [photoID, hash]) } }
+
     func remove(_ photoID: String) { locked { query("DELETE FROM synced WHERE photo_id = ?", [photoID]) } }
 
-    func removeAll() { locked { exec("DELETE FROM synced; DELETE FROM failures; DELETE FROM intents; DELETE FROM trash;") } }
+    func removeAll() { locked { exec("DELETE FROM synced; DELETE FROM failures; DELETE FROM intents; DELETE FROM trash; DELETE FROM foreign_assets; DELETE FROM declined;") } }
 
     // MARK: old copies waiting to be deleted (iOS asks the user, who may say no)
 
     func trash() -> [SyncedRow] { locked { rows("trash") } }
     func unaskedTrash() -> [SyncedRow] { locked { rows("trash", "WHERE asked = 0") } }
+
+    /// A second copy of a photo that is in Photos already.
+    func noteCopy(_ r: SyncedRow) { locked { put("trash", r) } }
 
     func moveToTrash(_ r: SyncedRow) {
         transaction { put("trash", r); query("DELETE FROM synced WHERE photo_id = ?", [r.photoID]) }

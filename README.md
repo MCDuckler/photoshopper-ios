@@ -30,12 +30,18 @@ iCloud Photos has them on every device.
 
 - **Only what you select.** In Photoshopper: Library › Select › *Phone* › *Sync to phone*
   (full quality or web size). The app syncs exactly that set, nothing implicit.
-- **Re-edits replace.** Edit a synced photo again and the next sync puts the new render in
-  the album and removes the old one (iOS asks once per sync to confirm deletions).
+- **Re-edits replace.** Edit a synced photo again and the next sync with the app open swaps the
+  new render for the old one in a single step (iOS asks once for all of them). Say no and the old
+  one stays; the new one is never added next to it. Likes and albums carry over.
+- **No duplicates.** Every sync checks the album for copies the app doesn't know, and before it
+  adds a photo it looks for it in the whole library. Settings › *Find duplicates* checks them all.
+- **Likes are shared.** A heart given in Photos shows in Photoshopper, and the other way round.
+- **People.** Faces the computer found (turned on there, worked out there): browse somebody's photos, give
+  names, answer “is this the same person?”. Names also work in Search, and without a connection.
 - **Deselect removes.** *Remove from phone* takes it out of Photos on the next sync.
 - **Capture date kept.** Photos land at the moment they were shot, not at import time.
 - **Reinstall-safe.** Every exported JPEG carries an XMP tag with its Photoshopper id and
-  edit hash; Settings › *Re-scan album* rebuilds the sync record from the album.
+  edit hash, so the next sync recognises what the album has.
 - **Rides out bad connections.** Lost connections are retried and never count against a photo;
   a photo that really fails is listed with its error and tried again later. Files that made it
   to the phone are kept, and a sync you leave halfway goes on downloading in the background.

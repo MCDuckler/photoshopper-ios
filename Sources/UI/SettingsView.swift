@@ -66,10 +66,10 @@ struct SettingsView: View {
             Section {
                 TextField("Album name", text: $album)
                     .onSubmit { let t = album.trimmingCharacters(in: .whitespaces); if !t.isEmpty { Settings.albumName = t } }
-                Button("Re-scan album") { Task { await rescan() } }
+                Button("Find duplicates") { Task { await rescan() } }
                 if let rescanText { Theme.meta(rescanText) }
             } header: { Text("Photos") } footer: {
-                Text("Re-scan rebuilds this phone's record of what is already in the album — needed after reinstalling the app, so nothing is added twice. A fresh install does it by itself.")
+                Text("Every sync checks the album for copies it doesn't know. This looks through the whole Photos library, too. iOS asks before anything is deleted.")
             }
             Section {
                 Button("Forget what was synced", role: .destructive) { confirmReset = true }
@@ -83,20 +83,15 @@ struct SettingsView: View {
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog("Forget the sync record?", isPresented: $confirmReset) {
-            Button("Forget", role: .destructive) { SyncStore.shared.removeAll(); model.append(.info, "Sync record cleared") }
+            Button("Forget", role: .destructive) { SyncStore.shared.removeAll(); Settings.searchedPhotos = false; model.append(.info, "Sync record cleared") }
         }
     }
 
     private func rescan() async {
-        let w = PhotosWriter()
-        guard await w.authorize() else { rescanText = "Needs full access to Photos (iOS Settings)."; return }
-        do {
-            let id = try await w.albumID(named: Settings.albumName)
-            let n = await w.rescan(albumID: id, into: SyncStore.shared) { i, total in
-                Task { @MainActor in rescanText = "Reading \(i) of \(total)…" }
-            }
-            rescanText = "Found \(n) Photoshopper photo\(n == 1 ? "" : "s") in the album."
-            model.append(.info, "Re-scan: \(n) photos recognised")
-        } catch { rescanText = error.localizedDescription }
+        rescanText = "Looking…"
+        await SyncController.shared.searchForDuplicates()
+        let left = SyncController.shared.oldCopies
+        rescanText = !Settings.searchedPhotos ? SyncController.shared.outcome.message
+            : left > 0 ? "\(left) duplicate or deselected photo\(left == 1 ? "" : "s") kept in Photos." : "No duplicates."
     }
 }

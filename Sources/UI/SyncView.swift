@@ -34,7 +34,7 @@ struct StatusView: View {
                     stats
                     buttons
                     if !sync.failures.isEmpty { failed }
-                    if sync.oldCopies > 0, !sync.running { old }
+                    if sync.oldCopies > 0 || updates > 0, !sync.running { old }
                     waiting
                     about
                     NavigationLink { LogView() } label: {
@@ -106,6 +106,7 @@ struct StatusView: View {
             stat("Selected", sync.counts.selected)
             stat("In Photos", sync.counts.inPhotos)
             stat("To go", sync.counts.waiting)
+            if updates > 0 { stat("Edited", updates) }
             stat("Failed", sync.counts.failed, warn: sync.counts.failed > 0)
             if sync.counts.unavailable > 0 { stat("RAW missing", sync.counts.unavailable) }
         }
@@ -150,11 +151,18 @@ struct StatusView: View {
         }
     }
 
+    private var updates: Int { sync.counts.outdated ?? 0 }
+
     private var old: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Theme.label("Old copies")
-            Theme.meta("\(sync.oldCopies) replaced or deselected photo\(sync.oldCopies == 1 ? " is" : "s are") still in Photos.")
-            Button("Clear them") { Task { await sync.sync(.manual) } }.font(.custom("Helvetica Neue", size: 13).weight(.medium))
+            Theme.label("Needs your OK")
+            if updates > 0 {
+                Theme.meta("\(updates) photo\(updates == 1 ? " was" : "s were") edited again. The new look takes the old one's place once you allow it, so none is there twice.")
+            }
+            if sync.oldCopies > 0 {
+                Theme.meta("\(sync.oldCopies) duplicate or deselected photo\(sync.oldCopies == 1 ? " is" : "s are") still in Photos.")
+            }
+            Button(updates > 0 ? "Update Photos" : "Clear them") { Task { await sync.sync(.manual) } }.font(.custom("Helvetica Neue", size: 13).weight(.medium))
         }
     }
 
@@ -175,6 +183,7 @@ struct StatusView: View {
     private var about: some View {
         VStack(alignment: .leading, spacing: 6) {
             Theme.label("Photos album · \(Settings.albumName)")
+            Theme.meta("Likes are shared: a heart given in Photos shows here and on the computer, and the other way round.")
             Theme.meta("“In Photos” means the photo is in this phone's library. The upload to iCloud after that is up to iOS, and iOS doesn't tell apps about it: the Photos app shows it at the top or bottom of the library.")
         }
     }
@@ -193,8 +202,8 @@ enum PhoneState { case none, waiting, active, inPhotos, failed
     @MainActor static func of(_ id: String, selected: Bool, _ s: SyncController) -> PhoneState {
         guard selected else { return .none }
         if s.running, s.progress.photoID == id { return .active }
-        if s.inPhotos.contains(id) { return .inPhotos }
-        return s.failures.contains { $0.id == id } ? .failed : .waiting
+        if s.failures.contains(where: { $0.id == id }) { return .failed }
+        return s.inPhotos.contains(id) ? .inPhotos : .waiting
     }
 
     var symbol: String {

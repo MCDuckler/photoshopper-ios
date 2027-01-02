@@ -65,6 +65,45 @@ def feed():
 FEED, FEED_DOC = feed()
 
 
+def people():
+    """Nine people, three of them with a name; each on some of the newer photos."""
+    names = ["Anna", "Ben", "Clara", None, None, None, None, None, None]
+    who, faces, n = [], {}, 100
+    for i, name in enumerate(names):
+        theirs = []
+        for p in PHOTOS[i * 11:i * 11 + 40 - 4 * i]:
+            n += 1
+            faces[n] = {"photo": p["id"], "person": i + 1}
+            theirs.append(n)
+        who.append({"id": i + 1, "name": name, "hidden": False, "cover": theirs[0]})
+    return who, faces
+
+
+PEOPLE, FACES = people()
+PAIRS = [{"a": 1, "b": 4, "likeness": 0.38}, {"a": 5, "b": 6, "likeness": 0.34}]
+
+
+def face(n):
+    """A drawn face: a round head on a colour of its own."""
+    hue, s, rows = (n * 0.37) % 1, 96, []
+    back, skin, hair = (bytes(int(v * 255) for v in colorsys.hsv_to_rgb(*c)) for c in ((hue, 0.35, 0.8), (0.07, 0.35, 0.95), ((hue + 0.5) % 1, 0.6, 0.35)))
+    for y in range(s):
+        row = b"\0"
+        for x in range(s):
+            head = ((x - 48) / 27) ** 2 + ((y - 52) / 34) ** 2 < 1
+            eye = min((x - 38) ** 2, (x - 58) ** 2) + (y - 48) ** 2 < 12 or (abs(y - 68) < 2 and abs(x - 48) < 10)
+            row += hair if head and (y < 34 or eye) else skin if head else back
+        rows.append(row)
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", s, s, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(b"".join(rows))) + chunk(b"IEND", b"")
+
+
+def person_list():
+    out = [{**p, "photos": len({f["photo"] for f in FACES.values() if f["person"] == p["id"]})} for p in PEOPLE]
+    return sorted(out, key=lambda p: (p["name"] is None, -p["photos"]))
+
+
 def public(o):
     return {k: v for k, v in o.items() if not k.startswith("_")}
 
@@ -117,6 +156,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"detail": "no photo"}, code=404)
             if m[2] == "edit":
                 return self.reply({"recipe": EDITS[p["id"]], "preset_id": None}) if p["id"] in EDITS else self.reply({"detail": "no edit"}, code=404)
+            if m[2] == "faces":
+                name = {p["id"]: p["name"] for p in PEOPLE}
+                return self.reply({"items": [{"id": n, "box": [0.1, 0.1, 0.3, 0.3], "person": f["person"], "name": name.get(f["person"]), "sure": False} for n, f in FACES.items() if f["photo"] == p["id"]]})
             if "thumb" in m[2]:
                 return self.reply(picture(p, 96), "image/png")
             if "preview" in m[2]:
@@ -125,6 +167,14 @@ class Handler(BaseHTTPRequestHandler):
         if m := re.fullmatch(r"/api/albums/(\d+)", path):
             a = next((a for a in ALBUMS if a["id"] == int(m[1])), None)
             return self.reply({**public(a), "members": a["_ids"]}) if a else self.reply({}, code=404)
+        if path == "/api/people":
+            return self.reply({"on": True, "ready": True, "fetched": 0, "working": True, "waits": None, "error": None, "total": 2000, "done": 1400, "people": person_list()})
+        if path == "/api/people/members":
+            return self.reply({"items": [{"id": p["id"], "ids": sorted({f["photo"] for f in FACES.values() if f["person"] == p["id"]})} for p in PEOPLE]})
+        if path == "/api/people/suggestions":
+            return self.reply({"items": PAIRS})
+        if m := re.fullmatch(r"/api/faces/(\d+)/thumb", path):
+            return self.reply(face(int(m[1])), "image/png")
         if path == "/api/auto/taste":
             return self.reply({"film": {"corrections": 9, "lean": -0.3}, "plain": {"corrections": 0, "lean": 0}})
         if path == "/api/health":
@@ -185,6 +235,8 @@ class Handler(BaseHTTPRequestHandler):
             ops = json.loads(body)["ops"]
             return self.reply({"results": [{"client_op_id": o["client_op_id"], "applied": True} for o in ops], "head": 1})
         path = urlparse(self.path).path
+        if path.startswith("/api/people/"):
+            return self.people(path[len("/api/people/"):], json.loads(body))
         if path == "/api/boards/7/ops":
             return self.reply({"applied": [], "stale": [], "errors": []})
         if m := re.fullmatch(r"/api/photos/(\w{16})/(\w+)", path):
@@ -206,6 +258,53 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"id": "auto1", "state": "done", "done": len(ids), "total": len(ids), "errored": 0, "error": None,
                                "items": [{"id": i, "recipe": {"exposure": 0.3}} for i in ids]})
         self.reply({"ok": True})
+
+    def people(self, what, b):
+        global PEOPLE, PAIRS
+        def new(name):
+            PEOPLE.append({"id": max(p["id"] for p in PEOPLE) + 1, "name": name, "hidden": False, "cover": None})
+            return PEOPLE[-1]
+        if what == "merge":
+            parts = []
+            for i in b["from"]:
+                gone = next(p for p in PEOPLE if p["id"] == i)
+                theirs = [n for n, f in FACES.items() if f["person"] == i]
+                parts.append({"name": gone["name"], "faces": theirs})
+                for n in theirs:
+                    FACES[n]["person"] = b["into"]
+                PEOPLE.remove(gone)
+                PAIRS = [q for q in PAIRS if i not in (q["a"], q["b"])]
+            return self.reply({"id": b["into"], "parts": parts})
+        if what == "split":
+            p = new(b.get("name"))
+            p["cover"] = b["faces"][0]
+            for n in b["faces"]:
+                FACES[n]["person"] = p["id"]
+            return self.reply({"id": p["id"]})
+        if what == "apart":
+            PAIRS = [q for q in PAIRS if (q["a"], q["b"]) != (b["a"], b["b"])]
+            return self.reply({"ok": True})
+        i, _, rest = what.partition("/")
+        p = next((p for p in PEOPLE if p["id"] == int(i)), None)
+        if not p:
+            return self.reply({"detail": "person not found"}, code=404)
+        if rest == "not":
+            gone = [n for n, f in FACES.items() if f["person"] == p["id"] and f["photo"] in b["photo_ids"]]
+            for n in gone:
+                FACES[n]["person"] = None
+            return self.reply({"id": p["id"], "faces": gone})
+        if rest == "faces":
+            for n in b["faces"]:
+                FACES[n]["person"] = p["id"]
+            return self.reply({"id": p["id"]})
+        if "name" in b:
+            same = next((o for o in PEOPLE if o is not p and o["name"] and o["name"].lower() == b["name"].lower()), None)
+            if same and not b.get("anyway"):
+                return self.reply({"detail": "there already", "same": same["id"]}, code=409)
+            p["name"] = b["name"] or None
+        if "hidden" in b:
+            p["hidden"] = b["hidden"]
+        return self.reply({"id": p["id"]})
 
     do_PATCH = do_PUT = do_DELETE = do_POST
 

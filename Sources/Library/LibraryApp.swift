@@ -7,6 +7,7 @@ extension LibraryStore {
         let s = LibraryStore(db: .standard())
         s.own = ClientID.value
         s.unsent = { Outbox.shared.unsentRatings }
+        s.unsentFlags = { Outbox.shared.unsentFlags }
         s.follow()
         return s
     }()
@@ -16,6 +17,7 @@ extension LibraryStore {
             guard let self else { return }
             switch c {
             case .rating(let ids, let r): self.rate(ids, r)
+            case .flags(let ids, let f, let h): self.flag(ids, favorite: f, hidden: h)
             case .edited(let id, let has, let at): self.edited(id, has, at)
             case .album(let a, let ids, let added): self.file(a, ids, added: added)
             }

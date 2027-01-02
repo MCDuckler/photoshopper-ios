@@ -47,7 +47,7 @@ struct RootView: View {
             Task { await Outbox.shared.flush(); await BoardOutbox.shared.flush() }
             if UIApplication.shared.applicationState == .active { SyncController.shared.resumeIfNeeded() }
         }
-        .onReceive(LiveEvents.shared.batches) { b in if b.phone { SyncController.shared.request(.live, after: 2) } }
+        .onReceive(LiveEvents.shared.batches) { b in SyncController.shared.heard(b) }
     }
 }
 

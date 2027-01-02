@@ -13,8 +13,13 @@ struct SyncItem: Codable, Identifiable, Hashable {
     let rendered: Bool
     let available: Bool
     let full_available: Bool
+    /// Liked in the library. Filled in by `LiveRemote`; nil: not known.
+    var favorite: Bool? = nil
 
     var name: String { filename ?? id }
+    /// What it is called in Photos.
+    var exportName: String { Self.exportName(name) }
+    static func exportName(_ name: String) -> String { (name as NSString).deletingPathExtension + "-edit.jpg" }
     /// What to ask the server for: without the RAW only a web-size copy can be made.
     var askVariant: String { full_available ? variant : "web" }
 
@@ -28,7 +33,7 @@ struct SyncItem: Codable, Identifiable, Hashable {
     }
 }
 
-struct SyncSet: Decodable { let head: Int; let count: Int; let items: [SyncItem] }
+struct SyncSet: Decodable { let head: Int; let count: Int; var items: [SyncItem] }
 
 enum APIError: LocalizedError {
     case status(Int, String)
@@ -51,6 +56,9 @@ struct SyncCounts: Codable, Equatable {
     var failed = 0
     /// Selected, but the server has neither the RAW nor a preview to render from.
     var unavailable = 0
+    /// In Photos, but an older look: the new one may only replace it when iOS can ask.
+    /// Optional: a status saved by an older version doesn't have it.
+    var outdated: Int? = 0
 }
 
 /// Where a run is right now.
@@ -153,13 +161,16 @@ struct SyncPlan {
     }
 
     static func make(items: [SyncItem], have: [String: SyncedRow], trash: [SyncedRow], alive: Set<String>,
-                     failures: [String: SyncFailure], force: Bool, now: Date = Date()) -> SyncPlan {
+                     failures: [String: SyncFailure], declined: [String: String] = [:], unsure: Set<String> = [],
+                     force: Bool, now: Date = Date()) -> SyncPlan {
         var p = SyncPlan()
         let spare = Dictionary(trash.filter { alive.contains($0.assetID) }.map { ($0.photoID + $0.recipeHash, $0) },
                                uniquingKeysWith: { a, _ in a })
         for item in items where item.available {
             if let row = have[item.id], alive.contains(row.assetID), satisfied(row, item) { continue }
             if let old = spare[item.id + item.recipe_hash], satisfied(old, item) { p.restore.append(old); continue }
+            // may be there already, or the user wants to keep the old look
+            if unsure.contains(item.id) || declined[item.id] == item.recipe_hash { continue }
             if !force, let f = failures[item.id], f.nextTry > now { continue }
             p.todo.append(item)
         }

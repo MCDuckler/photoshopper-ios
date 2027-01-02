@@ -4,7 +4,7 @@ import SwiftUI
 enum AlbumsPart: Hashable { case albums, boards, feeds, folders, galleries }
 
 /// Where the Albums and Search tabs can go from their first screen.
-enum PlaceRoute: Hashable { case place(Scope), folder(String) }
+enum PlaceRoute: Hashable { case place(Scope), folder(String), people }
 
 /// What the + in the Albums tab asks of the list below it.
 enum AddRequest: Equatable { case album, board, albumBoard, feed, gallery(Album?) }
@@ -79,6 +79,7 @@ struct PlaceScreen: View {
     var body: some View {
         switch route {
         case .place(let s): PlaceView(s)
+        case .people: PeopleView()
         case .folder(let p):
             FolderList(path: p)
                 .navigationTitle(LibraryShelf.shared.folders[p]?.name ?? p)
@@ -124,7 +125,10 @@ struct AlbumShelves: View {
         let shelves = AlbumShelf.shelves(shelf.albums, search: query)
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                if query.isEmpty { places }
+                if query.isEmpty {
+                    places
+                    PeopleStrip { app.albumsPath.append($0) }
+                }
                 ForEach(shelves) { s in
                     HStack(spacing: 10) {
                         Theme.label(s.title)
@@ -284,6 +288,8 @@ struct ListRow: View {
     var sub: String? = nil
     let count: Int
     var icon: String? = nil
+    /// A face.
+    var round = false
 
     var body: some View {
         HStack(spacing: 12) {
@@ -292,7 +298,7 @@ struct ListRow: View {
                 else { RemoteImage(request: cover) }
             }
             .frame(width: 40, height: 40)
-            .clipped()
+            .clipShape(RoundedRectangle(cornerRadius: round ? 20 : 0))
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
                     if let icon { Image(systemName: icon).font(.system(size: 11)).foregroundStyle(.secondary) }

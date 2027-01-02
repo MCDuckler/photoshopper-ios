@@ -212,6 +212,8 @@ final class BoardSession: ObservableObject {
     private func apply(_ c: LocalChange) {
         switch c {
         case .rating(let ids, let r): for id in ids { photos[id]?.rating = r }
+        case .flags(let ids, let f, let h):
+            for id in ids { if let f { photos[id]?.favorite = f }; if let h { photos[id]?.hidden = h } }
         case .edited(let id, let has, let at):
             photos[id]?.has_edit = has
             photos[id]?.edited_at = has ? at : nil

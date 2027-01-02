@@ -105,7 +105,25 @@ extension API {
 /// `SyncRemote` over whatever route is live.
 struct LiveRemote: SyncRemote {
     let api: API
-    func syncSet() async throws -> SyncSet { try await api.syncSet() }
+    func syncSet() async throws -> SyncSet {
+        var s = try await api.syncSet()
+        let ask = s.items.filter { $0.favorite == nil }.map(\.id)
+        if !ask.isEmpty {
+            let likes = Dictionary(try await api.items(ask).map { ($0.id, $0.isFavorite) }, uniquingKeysWith: { a, _ in a })
+            for i in s.items.indices { s.items[i].favorite = s.items[i].favorite ?? likes[s.items[i].id] }
+        }
+        // liked here a moment ago: the server may not have heard of it
+        for u in await Outbox.shared.unsentFlags {
+            guard let f = u.favorite else { continue }
+            let ids = Set(u.ids)
+            for i in s.items.indices where ids.contains(s.items[i].id) { s.items[i].favorite = f }
+        }
+        return s
+    }
+    func like(_ ids: [String], _ on: Bool) async throws {
+        try await api.setFlags(ids, favorite: on)
+        await LibraryStore.shared.flag(ids, favorite: on, hidden: nil)
+    }
     func prepare() async { await api.prepare() }
     func fetch(_ item: SyncItem, into staging: Staging, progress: @escaping @Sendable (Int64, Int64) -> Void) async throws -> StagedExport {
         try await api.fetchExport(item, into: staging, progress: progress)

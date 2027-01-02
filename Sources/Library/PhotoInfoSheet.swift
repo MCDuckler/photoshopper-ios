@@ -12,6 +12,9 @@ struct PhotoInfoSheet: View {
     @State private var newKeyword = ""
     @State private var known: [String] = []
     @State private var saving = false
+    @ObservedObject private var people = PeopleStore.shared
+    @State private var faces: [FaceAt] = []
+    @State private var naming: Person?
     @State private var error: String?
 
     private var item: PhotoItem? { lib.photo(id) }
@@ -32,6 +35,19 @@ struct PhotoInfoSheet: View {
                         LabeledContent("Rating", value: p.rating < 0 ? "Rejected" : p.rating == 0 ? "—" : String(repeating: "★", count: p.rating))
                         LabeledContent("Film", value: p.film.map { FilmCatalog.shared.label($0) } ?? (p.has_edit ? "No film" : "Not edited"))
                         if p.isFavorite { Label("Favourite", systemImage: "heart.fill").foregroundStyle(Theme.red) }
+                    }
+                    if !familiar(faces).isEmpty {
+                        Section("People") {
+                            ForEach(familiar(faces)) { f in
+                                Button { naming = f.person.flatMap { people[$0] } } label: {
+                                    HStack(spacing: 12) {
+                                        FaceImage(face: f.id, size: 34)
+                                        let name = f.person.flatMap { people[$0]?.name }
+                                        Text(name ?? "Add name…").foregroundStyle(name == nil ? Theme.red : .primary)
+                                    }
+                                }
+                            }
+                        }
                     }
                     Section("Caption") {
                         TextField("Add a caption", text: $caption, axis: .vertical).lineLimit(1...5)
@@ -76,9 +92,16 @@ struct PhotoInfoSheet: View {
                 keywords = item?.keywords ?? []
             }
             .task { known = (try? await app.api?.keywords()) ?? [] }
+            .task { faces = (try? await app.api?.faces(id)) ?? [] }
+            .sheet(item: $naming) { p in
+                NamePersonSheet(person: p) { _ in Task { faces = (try? await app.api?.faces(id)) ?? faces } }
+            }
         }
         .presentationDetents([.medium, .large])
     }
+
+    /// Strangers in the background are no news.
+    private func familiar(_ f: [FaceAt]) -> [FaceAt] { f.filter { $0.person.flatMap { people[$0] }?.hidden == false } }
 
     private var suggestions: [String] {
         let q = newKeyword.trimmingCharacters(in: .whitespaces).lowercased()

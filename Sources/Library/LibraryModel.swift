@@ -144,6 +144,9 @@ final class LibraryModel: ObservableObject {
         case .rating(let ids, let r):
             let ids = Set(ids)
             patchFixed(items.filter { ids.contains($0.id) }.map { var p = $0; p.rating = r; return p })
+        case .flags(let ids, let f, let h):
+            let ids = Set(ids)
+            patchFixed(items.filter { ids.contains($0.id) }.map { var p = $0; if let f { p.favorite = f }; if let h { p.hidden = h }; return p })
         case .edited(let id, let has, let at):
             patchFixed(items.filter { $0.id == id }.map { var p = $0; p.has_edit = has; p.edited_at = has ? at : nil; return p })
         case .album: break
@@ -158,20 +161,9 @@ final class LibraryModel: ObservableObject {
         store.put(fresh)
     }
 
-    /// Shows at once, then the server; back as it was if that fails.
-    func setFlags(_ ids: [String], favorite: Bool? = nil, hidden: Bool? = nil, api: API?) async -> Bool {
-        guard let api, !ids.isEmpty else { return false }
-        let set = Set(ids)
-        let before = items.filter { set.contains($0.id) }
-        if fixed { patchFixed(before.map { var p = $0; if let favorite { p.favorite = favorite }; if let hidden { p.hidden = hidden }; return p }) }
-        store.flag(ids, favorite: favorite, hidden: hidden)
-        do { try await api.setFlags(ids, favorite: favorite, hidden: hidden); return true }
-        catch {
-            if fixed { patchFixed(before) }
-            for p in before { store.flag([p.id], favorite: favorite == nil ? nil : p.isFavorite, hidden: hidden == nil ? nil : p.hidden ?? false) }
-            self.error = error.localizedDescription
-            return false
-        }
+    /// Shows at once, and reaches the server when it can (`Outbox`).
+    func setFlags(_ ids: [String], favorite: Bool? = nil, hidden: Bool? = nil) {
+        Outbox.shared.flag(ids, favorite: favorite, hidden: hidden)
     }
 
     enum TrashOutcome { case done, published([String]), failed }

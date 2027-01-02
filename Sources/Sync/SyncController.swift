@@ -38,6 +38,7 @@ final class SyncController: ObservableObject {
     private var task: Task<Void, Never>?
     private var queued: Reason?
     private var soon: Task<Void, Never>?
+    private var soonReason: Reason?
     private var left: [SyncItem] = []
     private var stoppedByUser = false
     private var lastEnd = Date.distantPast
@@ -57,13 +58,30 @@ final class SyncController: ObservableObject {
         failures = s.failures
         inPhotos = s.inPhotos
         oldCopies = SyncStore.shared.trash().count
-        // A synced photo was edited here: bring in the new version once the edits settle.
+        // A synced photo was changed here: likes go over at once, a new look once the edits settle.
         edits = Outbox.shared.changes.sink { [weak self] c in
-            guard case .edited(let id, _, _) = c else { return }
             Task { @MainActor in
-                if let self, self.inPhotos.contains(id) { self.request(.edited, after: 20) }
+                guard let self else { return }
+                switch c {
+                case .edited(let id, _, _): if self.inPhotos.contains(id) { self.request(.edited, after: 20) }
+                case .flags(let ids, let f, _): if f != nil, !self.inPhotos.isDisjoint(with: ids) { self.request(.live, after: 2) }
+                default: break
+                }
             }
         }
+    }
+
+    /// Changes made elsewhere.
+    func heard(_ b: LiveBatch) {
+        if b.phone || !inPhotos.isDisjoint(with: b.flagged) { request(.live, after: 2) }
+        else if !inPhotos.isDisjoint(with: b.edited) { request(.edited, after: 20) }
+    }
+
+    /// Reads the album anew and looks through the whole Photos library for second copies.
+    func searchForDuplicates() async {
+        Settings.searchedPhotos = false
+        SyncStore.shared.forgetForeign()
+        await sync(.manual)
     }
 
     private func save() {
@@ -75,8 +93,9 @@ final class SyncController: ObservableObject {
 
     /// Bursts (tapping several photos) become one run.
     func request(_ reason: Reason, after seconds: Double = 0.8) {
-        if soon != nil, reason == .edited || reason == .live { return }   // one is coming anyway
-        soon?.cancel()
+        if soon != nil, soonReason != .edited, reason == .edited || reason == .live { return }   // one is coming anyway
+        soon?.cancel()      // more edits: wait until they are done
+        soonReason = reason
         soon = Task {
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
             guard !Task.isCancelled else { return }
@@ -164,13 +183,17 @@ final class SyncController: ObservableObject {
         opt.askAgain = reason.asked
         opt.deadline = deadline
         let deletes = reason.deletes
+        opt.deep = deletes && !Settings.searchedPhotos
         opt.mayDelete = { await MainActor.run { deletes && UIApplication.shared.applicationState == .active } }
         let interactive = reason == .manual || reason == .selection
+        await Outbox.shared.flush()     // likes made here come first
         let engine = Self.engine(api)
         let r = await engine.run(opt) { e in
             DispatchQueue.main.async { MainActor.assumeIsolated { SyncController.shared.handle(e, interactive: interactive) } }
         }
         await Task.yield()
+        if r.searched { Settings.searchedPhotos = true }
+        PhotosWatch.shared.start()
         if let c = r.counts {
             counts = c
             failures = r.failures
@@ -316,7 +339,7 @@ final class SyncController: ObservableObject {
     var detail: String {
         if running {
             switch progress.phase {
-            case .checking: return "Comparing the selection with your Photos library."
+            case .checking: return "Comparing photos and likes with your Photos library."
             case .scanning: return "Recognising photos that are already there, so nothing is added twice."
             case .tidying: return "iOS asks before anything is deleted."
             case .retrying(let n): return "Connection lost. Try \(n) of 3."

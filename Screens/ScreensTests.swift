@@ -224,6 +224,51 @@ final class ScreensTests: XCTestCase {
         shot("A folder")
     }
 
+    /// People: the strip, the page, a name, one or two, somebody's photos, search.
+    func testPeople() {
+        there(photo, "photos", 180)
+        tab("Albums")
+        let all = app.buttons["All people"]
+        there(all, "the people on top of the albums", 60)
+        there(app.buttons["Anna"].firstMatch, "Anna")
+        shot("Albums with people")
+        all.tap()
+        there(app.staticTexts["Is this the same person?"], "the question")
+        shot("People")
+        app.buttons["Same person"].tap()
+        there(text(starting: "They are one person"), "that they are one")
+        app.buttons["More"].firstMatch.tap()
+        app.buttons["Undo Last Change"].tap()
+        there(text(starting: "Undone"), "that it was undone")
+        app.swipeUp()
+        app.buttons["Add name"].firstMatch.tap()
+        let field = app.textFields["Name"]
+        there(field, "the name field")
+        field.tap()
+        field.typeText("Dora")
+        shot("Naming somebody")
+        app.buttons["Done"].firstMatch.tap()
+        there(app.buttons["Dora"].firstMatch, "Dora")
+        shot("People, one more named")
+        app.swipeDown()
+        app.swipeDown()
+        app.buttons["Photos of Anna"].firstMatch.tap()
+        there(photo, "Anna's photos")
+        shot("Anna's photos")
+        app.buttons["Select"].tap()
+        photo.tap()
+        app.buttons["More"].firstMatch.tap()
+        shot("Anna's photos, the menu")
+        app.buttons["Not Anna"].tap()
+        there(text(starting: "1 taken from Anna"), "that it isn't Anna")
+        tab("Search")
+        let find = app.textFields.firstMatch
+        find.tap()
+        find.typeText("ben")
+        there(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Ben'")).firstMatch, "Ben in the search")
+        shot("Search for somebody")
+    }
+
     /// Holds `a` as long as people do and drags it onto `b`.
     private func drag(_ a: XCUIElement, to b: XCUIElement) {
         a.press(forDuration: 1, thenDragTo: b, withVelocity: .slow, thenHoldForDuration: 1)

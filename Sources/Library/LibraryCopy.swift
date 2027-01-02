@@ -31,6 +31,8 @@ struct LibraryCopy {
     var members: [Int: [String]] = [:]
     /// Selected for this phone.
     var phone: Set<String> = []
+    /// Who is in the photos (`PeopleStore` looks after it).
+    var people = PeopleIndex()
     /// The whole list is here (not just the first pages of the first load).
     var complete = false
     /// Changes made on this phone that the server may not have told back yet.
@@ -264,8 +266,12 @@ struct LibraryCopy {
     }
 
     /// RAWs to see in each album.
-    func albumCounts() -> [Int: Int] {
-        members.mapValues { $0.reduce(0) { n, id in n + (at[id].map { shows(items[$0]) ? 1 : 0 } ?? 0) } }
+    func albumCounts() -> [Int: Int] { seen(members) }
+    /// RAWs to see of each person.
+    func peopleCounts() -> [Int: Int] { seen(people.members) }
+
+    private func seen(_ lists: [Int: [String]]) -> [Int: Int] {
+        lists.mapValues { $0.reduce(0) { n, id in n + (at[id].map { shows(items[$0]) ? 1 : 0 } ?? 0) } }
     }
 
     /// Seen without a filter: not hidden, deleted or rejected.
@@ -275,7 +281,7 @@ struct LibraryCopy {
 
     /// The photos of a place, filtered, searched and in order.
     func list(_ scope: Scope, _ filter: RatingFilter = .any, _ sort: SortOrder = .newest, _ search: LibrarySearch = LibrarySearch()) -> [PhotoItem] {
-        let words = search.isEmpty ? nil : search.matcher()
+        let words = search.isEmpty ? nil : search.matcher(names: people.names)
         let ok: (PhotoItem) -> Bool = { p in filter.admits(p.rating) && scope.admits(p) && (words?(p) ?? true) }
         let found: [PhotoItem]
         switch scope {
@@ -286,6 +292,8 @@ struct LibraryCopy {
                 return m.compactMap { self[$0] }.filter(ok)
             }
             found = m.compactMap { at[$0] }.sorted().map { items[$0] }.filter(ok)
+        case .person(let id, _):
+            found = (people.members[id] ?? []).compactMap { at[$0] }.sorted().map { items[$0] }.filter(ok)
         case .phone:
             found = phone.compactMap { at[$0] }.sorted().map { items[$0] }.filter(ok)
         default:

@@ -297,25 +297,36 @@ struct PhotoPane: View {
             }
             Button(role: .destructive) { confirmDeleteNow = true } label: { Label("Delete Now…", systemImage: "trash.slash") }
         } else {
-            Button { Task { if await lib.setFlags(ids, favorite: true, api: app.api) { finished("\(ids.count) favourited") } } } label: {
+            Button { lib.setFlags(ids, favorite: true); finished("\(ids.count) favourited") } label: {
                 Label("Favourite", systemImage: "heart")
             }
-            Button { Task { if await lib.setFlags(ids, favorite: false, api: app.api) { finished("\(ids.count) unfavourited") } } } label: {
+            Button { lib.setFlags(ids, favorite: false); finished("\(ids.count) unfavourited") } label: {
                 Label("Unfavourite", systemImage: "heart.slash")
             }
             if lib.scope == .hidden {
-                Button { Task { if await lib.setFlags(ids, hidden: false, api: app.api) { finished("\(ids.count) unhidden") } } } label: {
+                Button { lib.setFlags(ids, hidden: false); finished("\(ids.count) unhidden") } label: {
                     Label("Unhide", systemImage: "eye")
                 }
             } else {
-                Button { Task { if await lib.setFlags(ids, hidden: true, api: app.api) { finished("\(ids.count) hidden") } } } label: {
+                Button { lib.setFlags(ids, hidden: true); finished("\(ids.count) hidden") } label: {
                     Label("Hide", systemImage: "eye.slash")
                 }
+            }
+            if case .person(let id, _) = lib.scope {
+                Button { Task { await notThem(id, ids) } } label: { Label("Not \(PeopleStore.shared.name(id))", systemImage: "person.slash") }
             }
             Button { adjustingDates = ids } label: { Label("Adjust Date & Time…", systemImage: "calendar.badge.clock") }
             Button { denoising = ids } label: { Label("Denoise…", systemImage: "wand.and.stars") }
             Button(role: .destructive) { Task { await trash(ids, force: false) } } label: { Label("Delete", systemImage: "trash") }
         }
+    }
+
+    private func notThem(_ id: Int, _ ids: [String]) async {
+        let name = PeopleStore.shared.name(id)
+        do {
+            try await PeopleStore.shared.notThem(id, ids)
+            finished("\(ids.count) taken from \(name)")
+        } catch { flash(error.localizedDescription) }
     }
 
     private func finished(_ msg: String) {

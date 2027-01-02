@@ -7,6 +7,7 @@ struct SearchView: View {
     @ObservedObject private var shelf = LibraryShelf.shared
     @ObservedObject private var store = LibraryStore.shared
     @ObservedObject private var films = FilmCatalog.shared
+    @ObservedObject private var people = PeopleStore.shared
     @State private var path: [PlaceRoute] = []
     @FocusState private var typing: Bool
 
@@ -16,13 +17,13 @@ struct SearchView: View {
                 .safeAreaInset(edge: .top, spacing: 0) {
                     VStack(spacing: 0) {
                         if lib.selecting { SelectionHeader(lib: lib) } else {
-                            ScreenHeader(title: "Search", sub: lib.filtered ? store.line(lib.items.count) : "Albums, folders, months and photos") {
+                            ScreenHeader(title: "Search", sub: lib.filtered ? store.line(lib.items.count) : "People, albums, months and photos") {
                                 if lib.filtered {
                                     FilterMenu(lib: lib)
                                     Button("Select") { typing = false; lib.selecting = true }.font(.custom("Helvetica Neue", size: 15)).buttonStyle(.plain)
                                 }
                             }
-                            SearchField(prompt: "Album, month, file name, lens…", text: $lib.search.text, focus: $typing)
+                            SearchField(prompt: "Person, album, month, lens…", text: $lib.search.text, focus: $typing)
                             quick
                         }
                     }
@@ -58,10 +59,11 @@ struct SearchView: View {
     private var hits: [SearchHit] {
         let q = lib.search.text.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return [] }
+        let found = People.search(q, people.shown).prefix(3).map { SearchHit.person($0) }
         let albums = AlbumShelf.shelves(shelf.albums, search: q).flatMap(\.cards).prefix(3).map { SearchHit.album($0) }
         let months = Period.search(q, months: shelf.months).prefix(3).map { SearchHit.time($0) }
         let folders = q.count > 1 ? shelf.folders.search(q).prefix(2).map { SearchHit.folder($0) } : []
-        return albums + months + folders
+        return found + albums + months + folders
     }
 
     private func go(_ h: SearchHit) {
@@ -69,6 +71,7 @@ struct SearchView: View {
         case .album(let c): path.append(.place(.album(c.id, c.album.name)))
         case .folder(let f): path.append(.place(.folder(f.path)))
         case .time(let p): app.showTime(p.key)
+        case .person(let p): path.append(.place(.person(p.id, p.name ?? "")))
         }
     }
 
@@ -114,12 +117,13 @@ struct SearchView: View {
 }
 
 enum SearchHit: Identifiable {
-    case album(AlbumCard), time(Period), folder(FolderNode)
+    case album(AlbumCard), time(Period), folder(FolderNode), person(Person)
     var id: String {
         switch self {
         case .album(let c): return "a\(c.id)"
         case .time(let p): return "t" + p.key
         case .folder(let f): return "f" + f.path
+        case .person(let p): return "p\(p.id)"
         }
     }
 }
@@ -134,7 +138,7 @@ struct HitList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Theme.label("Albums and months").frame(height: 36)
+            Theme.label(hits.contains { if case .person = $0 { return true }; return false } ? "People and places" : "Albums and months").frame(height: 36)
             ForEach(hits) { h in
                 Button { open(h) } label: { row(h) }.buttonStyle(.plain)
             }
@@ -146,6 +150,7 @@ struct HitList: View {
     @ViewBuilder private func row(_ h: SearchHit) -> some View {
         switch h {
         case .album(let c): ListRow(cover: c.cover.flatMap { app.api?.thumb($0) }, title: c.album.name, count: c.count)
+        case .person(let p): ListRow(cover: p.cover.flatMap { app.api?.face($0) }, title: p.name ?? "", count: PeopleStore.shared.count(p), round: true)
         case .time(let p): ListRow(cover: nil, symbol: "calendar", title: Period.name(p.key), count: p.count)
         case .folder(let f): ListRow(cover: nil, symbol: "folder", title: f.name, sub: f.path == f.name ? nil : f.path, count: f.count)
         }

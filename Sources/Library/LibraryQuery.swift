@@ -5,6 +5,8 @@ enum Scope: Hashable {
     case all, phone, favorites, hidden, deleted
     case album(Int, String)
     case folder(String)
+    /// Someone the computer found in the photos.
+    case person(Int, String)
 
     var query: String {
         switch self {
@@ -14,10 +16,11 @@ enum Scope: Hashable {
         case .hidden: return "kinds=raw&hidden=only"
         case .deleted: return "kinds=raw&deleted=only"
         case .album(let id, _): return "album_id=\(id)"
+        case .person: return ""     // only the copy on the phone is asked
         case .folder(let p): return "folder=" + (p.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? p)
         }
     }
-    /// Does it belong here? (Albums and "on the phone" are lists of their own.)
+    /// Does it belong here? (Albums, people and "on the phone" are lists of their own.)
     func admits(_ p: PhotoItem) -> Bool {
         let deleted = p.deleted_at != nil, hidden = p.hidden ?? false
         switch self {
@@ -36,7 +39,7 @@ enum Scope: Hashable {
         case .favorites: return "Favourites"
         case .hidden: return "Hidden"
         case .deleted: return "Recently Deleted"
-        case .album(_, let n): return n
+        case .album(_, let n), .person(_, let n): return n
         case .folder(let p): return p.isEmpty ? "Pictures" : (p.split(separator: "/").last.map(String.init) ?? p)
         }
     }
@@ -103,7 +106,8 @@ struct LibrarySearch: Hashable {
     }
 
     /// What to ask of every photo. The words and days are made ready once, not per photo.
-    func matcher() -> (PhotoItem) -> Bool {
+    /// `names`: who is in a photo.
+    func matcher(names: [String: String] = [:]) -> (PhotoItem) -> Bool {
         let s = self
         let words = text.lowercased().split(separator: " ").map(String.init)
         let from = self.from.map(Self.exif), to = self.to.map(Self.exif)
@@ -120,7 +124,7 @@ struct LibrarySearch: Hashable {
                 if let to, d > to { return false }
             }
             if words.isEmpty { return true }
-            let hay = ([p.filename, p.caption, p.camera, p.lens, p.film] + (p.keywords ?? []).map { Optional($0) })
+            let hay = ([p.filename, p.caption, p.camera, p.lens, p.film, names[p.id]] + (p.keywords ?? []).map { Optional($0) })
                 .compactMap { $0?.lowercased() }.joined(separator: " ")
             return words.allSatisfy { hay.contains($0) }
         }

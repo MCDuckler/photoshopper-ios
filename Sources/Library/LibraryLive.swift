@@ -17,6 +17,9 @@ struct LiveBatch {
     var reordered: Set<Int> = []
     /// Photos were put on (or taken off) the phone from somewhere else.
     var phone = false
+    /// Edited, and liked (or no longer), somewhere else.
+    var edited: Set<String> = []
+    var flagged: Set<String> = []
 }
 
 /// The server's live feed (SSE). Change rows are batched (½ s); the library then reads the
@@ -95,12 +98,17 @@ final class LiveEvents: ObservableObject {
             if lastSeq == nil { lastSeq = h.head }
             // connected (again): the library may have moved on meanwhile
             if h.head != LibraryStore.shared.copy.seq { Task { await LibraryStore.shared.sync(verify: true) } }
+            PeopleStore.shared.heard()
+        case "people":
+            PeopleStore.shared.heard()
         case "change":
             guard let c = try? JSONDecoder().decode(ChangeRow.self, from: data) else { return }
             lastSeq = max(lastSeq ?? 0, c.seq)
             switch c.kind {
             case "photo_add", "restore": pending.reload = true
             case "sync_add", "sync_remove": pending.phone = true
+            case "edit", "edit_delete": if let id = c.photo_id { pending.edited.insert(id) }
+            case "flag": if let id = c.photo_id { pending.flagged.insert(id) }
             case "album_add", "album_remove": if let a = c.album_id { pending.albums.insert(a) }
             case "album_order": if let a = c.album_id { pending.albums.insert(a); pending.reordered.insert(a) }
             case "board", "board_items", "board_delete":
