@@ -255,11 +255,14 @@ final class ScreensTests: XCTestCase {
         field.tap()
         field.typeText("Dora")
         shot("Naming somebody")
-        app.buttons["Done"].firstMatch.tap()
-        there(app.buttons["Dora"].firstMatch, "Dora", 90)
+        // Not the keyboard's own Done: iOS lays its tip about sliding over that one.
+        app.navigationBars["Who Is This?"].buttons["Done"].tap()
+        gone(app.navigationBars["Who Is This?"], "the name sheet", 90)
+        // she moved up to those with a name
+        app.swipeDown()
+        app.swipeDown()
+        there(app.buttons["Dora"].firstMatch, "Dora", 60)
         shot("People, one more named")
-        app.swipeDown()
-        app.swipeDown()
         app.buttons["Photos of Anna"].firstMatch.tap()
         there(photo, "Anna's photos")
         shot("Anna's photos")
