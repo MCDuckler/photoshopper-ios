@@ -40,6 +40,11 @@ final class ScreensTests: XCTestCase {
         XCTFail("missing: \(what)")
     }
 
+    private func gone(_ e: XCUIElement, _ what: String, _ wait: TimeInterval = 60) {
+        let e = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: e)
+        if XCTWaiter().wait(for: [e], timeout: wait) != .completed { XCTFail("still there: \(what)") }
+    }
+
     /// Says yes to a permission question that stands over the app. False if there is none.
     private func answerQuestion() -> Bool {
         let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
@@ -236,19 +241,22 @@ final class ScreensTests: XCTestCase {
         there(app.staticTexts["Is this the same person?"], "the question")
         shot("People")
         app.buttons["Same person"].tap()
-        there(text(starting: "They are one person"), "that they are one")
+        // What stays is looked for, not the messages: they are gone after two seconds, and the
+        // simulator stalls for longer than that.
+        gone(app.staticTexts["37"], "Anna's old number of photos")
         app.buttons["More"].firstMatch.tap()
+        there(app.buttons["Undo Last Change"], "undo")
         app.buttons["Undo Last Change"].tap()
-        there(text(starting: "Undone"), "that it was undone")
+        there(app.staticTexts["37"], "Anna as before", 60)
         app.swipeUp()
         app.buttons["Add name"].firstMatch.tap()
         let field = app.textFields["Name"]
-        there(field, "the name field")
+        there(field, "the name field", 60)
         field.tap()
         field.typeText("Dora")
         shot("Naming somebody")
         app.buttons["Done"].firstMatch.tap()
-        there(app.buttons["Dora"].firstMatch, "Dora")
+        there(app.buttons["Dora"].firstMatch, "Dora", 90)
         shot("People, one more named")
         app.swipeDown()
         app.swipeDown()
@@ -260,7 +268,7 @@ final class ScreensTests: XCTestCase {
         app.buttons["More"].firstMatch.tap()
         shot("Anna's photos, the menu")
         app.buttons["Not Anna"].tap()
-        there(text(starting: "1 taken from Anna"), "that it isn't Anna")
+        there(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '36 RAW photos'")).firstMatch, "one photo less of Anna", 60)
         tab("Search")
         let find = app.textFields.firstMatch
         find.tap()
