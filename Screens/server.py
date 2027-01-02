@@ -168,7 +168,7 @@ class Handler(BaseHTTPRequestHandler):
             a = next((a for a in ALBUMS if a["id"] == int(m[1])), None)
             return self.reply({**public(a), "members": a["_ids"]}) if a else self.reply({}, code=404)
         if path == "/api/people":
-            return self.reply({"on": True, "ready": True, "fetched": 0, "working": True, "waits": None, "error": None, "total": 2000, "done": 1400, "people": person_list()})
+            return self.reply({"on": True, "ready": True, "fetched": 0, "working": False, "waits": None, "error": None, "total": 2000, "done": 2000, "people": person_list()})
         if path == "/api/people/members":
             return self.reply({"items": [{"id": p["id"], "ids": sorted({f["photo"] for f in FACES.values() if f["person"] == p["id"]})} for p in PEOPLE]})
         if path == "/api/people/suggestions":
